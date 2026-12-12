@@ -1,0 +1,11 @@
+SWIFT_TARGET := aarch64-none-none-elf
+CLANG_TARGET := aarch64-none-elf
+
+# The MMU is off, so all memory is Device memory, where an unaligned access
+# faults. Strict alignment keeps the compilers from emitting any until the
+# MMU is set up.
+ARCH_SWIFTFLAGS := -Xcc -mstrict-align
+ARCH_CFLAGS := -mstrict-align
+
+QEMU := qemu-system-aarch64
+QEMU_FLAGS := -M virt -cpu cortex-a72 -m 128M

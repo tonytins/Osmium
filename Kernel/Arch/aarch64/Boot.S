@@ -1,0 +1,60 @@
+// Entry point and the few routines Swift can't express on aarch64.
+//
+// QEMU's ELF loader jumps to _start at EL1 with the MMU and caches off. On
+// QEMU's virt machine, cores other than the first start powered off, but
+// park any that arrive anyway so a different firmware can't run two copies
+// of the kernel.
+
+    .section .text.boot, "ax"
+    .global _start
+_start:
+    mrs     x0, mpidr_el1
+    and     x0, x0, #0xff           // MPIDR_EL1.Aff0: this core's number
+    cbnz    x0, park
+
+    // Allow FP and SIMD at EL1 (CPACR_EL1.FPEN, bits 21:20 = 0b11). Swift and
+    // clang use SIMD registers for copies, which trap without this.
+    mov     x0, #(3 << 20)
+    msr     cpacr_el1, x0
+    isb
+
+    ldr     x0, =__stack_top
+    mov     sp, x0
+
+    ldr     x0, =__bss_start
+    ldr     x1, =__bss_end
+1:  cmp     x0, x1
+    b.hs    2f
+    str     xzr, [x0], #8
+    b       1b
+
+2:  bl      kmain                   // never returns
+
+park:
+    wfe
+    b       park
+
+    .text
+
+// uint64_t arch_current_el(void): the exception level, from CurrentEL bits 3:2.
+    .global arch_current_el
+arch_current_el:
+    mrs     x0, CurrentEL
+    ubfx    x0, x0, #2, #2
+    ret
+
+// void arch_psci_system_off(void): PSCI SYSTEM_OFF (function 0x84000008,
+// PSCI spec section 5.10). QEMU's virt machine takes PSCI calls through HVC
+// when it doesn't emulate EL2 or EL3. Returns only if the call failed.
+    .global arch_psci_system_off
+arch_psci_system_off:
+    ldr     w0, =0x84000008
+    hvc     #0
+    ret
+
+// void arch_halt(void): mask interrupts and stop this core for good.
+    .global arch_halt
+arch_halt:
+    msr     daifset, #0xf
+1:  wfi
+    b       1b
