@@ -8,12 +8,12 @@ it doesn't do yet. For setup and commands, see
 
 | Path | Holds |
 | --- | --- |
-| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, and the readers for the device tree and PVH's `start_info` |
+| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, the readers for the device tree and PVH's `start_info`, the page allocator, and the heap |
 | `Kernel/Arch/<arch>/` | One architecture: `Boot.S`, `linker.ld`, `arch.mk`, `Platform.swift`, `Exceptions.swift` |
 | `Kernel/Main/` | `kmain` for the real kernel |
 | `Kernel/Testing/` | The test harness, with `kmain` for test kernels, and fixtures such as QEMU's device tree |
 | `Kernel/Tests/<Suite>/` | One test suite each |
-| `Kernel/Runtime/` | `memset`, `memcpy`, `memmove`, and `memcmp`, which compiled code calls |
+| `Kernel/Runtime/` | `memset`, `memcpy`, `memmove`, `memcmp`, `arc4random_buf`, and `ceil`, which compiled code calls |
 | `Kernel/Bridge.h` | Everything C and assembly give to Swift |
 | `Sources/`, `Tests/` | `osmium-test` and its tests, built with SwiftPM |
 
@@ -37,8 +37,8 @@ Some flags matter more than they look:
 
 | Flag | Why |
 | --- | --- |
-| `-enable-experimental-feature Embedded` | Embedded Swift: no runtime metadata, no reflection, no heap unless asked for |
-| `-Xfrontend -function-sections`, `--gc-sections` | The linker drops code nothing calls, including the Swift runtime's allocator calls, so the kernel needs no heap |
+| `-enable-experimental-feature Embedded` | Embedded Swift: no runtime metadata or reflection, and allocation through `posix_memalign` and `free` |
+| `-Xfrontend -function-sections`, `--gc-sections` | The linker drops code nothing calls, including the Unicode tables a kernel doesn't use |
 | `-Xcc -ffreestanding` | Keeps the C importer from reading the host's headers, such as the macOS SDK's or glibc's `stdint.h` |
 | `-Xfrontend -disable-stack-protector` | There's no stack protector runtime to call |
 | `-Xcc -mstrict-align` (aarch64) | The MMU is off, so all memory is Device memory, where an unaligned access faults |
@@ -187,7 +187,7 @@ than losing some of it.
 | Stack | 64 KiB, after `.bss` | 64 KiB, after `.bss` |
 | Exception stack | 16 KiB, after the stack | 16 KiB, after the stack |
 | Page tables | None; the MMU is off | 12 KiB in `.bss`, mapping 1 GiB |
-| Image size, with stacks | 102 KiB | 105 KiB |
+| Image size, with stacks | 103 KiB | 106 KiB |
 
 ### The page allocator
 
@@ -213,6 +213,37 @@ Pages 32477 free (129908 KiB), 9 holding the page allocator's records
 
 Test kernels set up the same allocator before their suite runs.
 
+### The heap
+
+Embedded Swift allocates through `posix_memalign` and frees through `free`,
+which `Kernel/Core/Heap.swift` provides on top of the page allocator:
+
+- Requests of up to 1024 bytes, at up to 1024-byte alignment, get a block
+  of 16, 32, 64, 128, 256, 512, or 1024 bytes. A page of blocks holds one
+  size, behind a 56-byte header that marks the page and has one bit for
+  each block, and each block is aligned to its own size. The heap keeps,
+  for each size, a list of its pages with a free block, and gives a page
+  back to the page allocator when its last block is freed.
+- Anything larger or more strictly aligned takes whole pages from the page
+  allocator.
+- `free` checks the pointer before it writes anything: a page-aligned
+  pointer must start a run of pages, and any other must be a block in use
+  on a one-page allocation that carries the heap's mark. Anything else
+  panics with `KERNEL PANIC: Can't free this heap memory.` and the reason.
+- Running out panics with `KERNEL PANIC: Out of memory.`, the size asked
+  for, and the pages free. `posix_memalign` never returns `ENOMEM`:
+  Swift would only trap on it, and a trap doesn't say why. It does return
+  `EINVAL` for an alignment POSIX doesn't allow.
+
+Swift's `String` needs Unicode data to compare, count characters, and
+change case. The Makefile links `libswiftUnicodeDataTables.a` from the
+toolchain, and `--gc-sections` keeps only the tables a kernel uses: a
+kernel using `String` is about 750 KiB larger. `Dictionary` and `Set` seed
+their hashing from `arc4random_buf`, which `Kernel/Runtime/Runtime.c`
+provides with a fixed sequence, so a `Dictionary`'s order is the same on
+every run. Neither allocator is safe to call from two cores or from an
+interrupt handler, which Osmium doesn't have yet.
+
 ## Exceptions and panics
 
 `panic(_:details:)` writes `KERNEL PANIC: <message>`, any detail lines,
@@ -235,7 +266,6 @@ stops QEMU instead of halting.
 
 ## Current limits
 
-- **No heap.** No classes, `Array`, or `String` in the kernel.
 - **No memory management.** aarch64 runs with the MMU off; x86_64 maps only
   the first 1 GiB, one to one. Nothing guards the end of a stack, so a
   stack overflow goes unnoticed.
@@ -244,8 +274,15 @@ stops QEMU instead of halting.
 - **QEMU only.** The power-off methods, x86_64's COM1, and the load
   addresses are QEMU's `virt` and `q35` machines. Nothing has run on real
   hardware, and there's no ACPI parsing.
-- **Only whole pages.** The page allocator hands out runs of 4 KiB pages,
-  but nothing hands out smaller pieces yet, so Swift can't allocate.
+- **No allocation before the page allocator or during a panic.** Code that
+  runs before `kmain` sets up `pageAllocator`, and the panic and exception
+  paths, use structs, `StaticString`, and `InlineArray` only.
+- **Hashing isn't seeded randomly.** `arc4random_buf` returns the same
+  bytes every boot, so `Dictionary` and `Set` are open to hash flooding if
+  they ever hold untrusted input.
+- **aarch64 atomics with the MMU off.** Swift counts references with
+  `ldxr` and `stxr`, which Arm doesn't promise to work on Device memory,
+  where everything is until the MMU is on. QEMU runs them.
 - **The device tree reader reads little.** It takes the memory, the
   reservations, and the console. The console must be a PL011 that's a child
   of the root, named by a full path, and `/reserved-memory` can't use

@@ -99,7 +99,7 @@ architecture's `arch.mk`.
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on x86_64 (QEMU q35)
-Kernel image 0x0000000000100000 to 0x000000000011a3f0 (105 KiB)
+Kernel image 0x0000000000100000 to 0x000000000011a430 (106 KiB)
 Memory 0x0000000000000000 to 0x000000000009fc00 (639 KiB)
 Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)
 Reserved 0x0000000000001580 to 0x00000000000015b8 (1 KiB): PVH start_info
@@ -212,9 +212,13 @@ kernel, a panic stops QEMU instead.
 - **`has no Embedded Swift library for ...`**: `swiftc` on your `PATH` is
   Xcode's, or a toolchain without Embedded Swift. Use the swift.org 6.4.3
   toolchain, or point `SWIFTC` at it.
-- **`undefined symbol: posix_memalign`** (or `free`) at link time: kernel
-  code started allocating, through a class, `Array`, `String`, or string
-  interpolation. There's no heap yet.
+- **`KERNEL PANIC: Out of memory.`**: the next lines say how much was asked
+  for and how many pages were free. `0 pages free` with plenty of RAM means
+  something allocated before `kmain` set up the page allocator.
+- **`KERNEL PANIC: Can't free this heap memory.`**: something freed memory
+  twice, or freed a pointer the heap didn't hand out; the next line says
+  which. `llvm-symbolizer` on the address in a backtrace from `make debug`
+  finds the caller.
 - **`cannot create PID file: Cannot lock pid file`** from `make debug`: a
   `make debug` for the same architecture is still running. Run
   `make debug-stop`.

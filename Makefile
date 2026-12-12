@@ -33,6 +33,9 @@ CLANG := $(TOOLCHAIN_BIN)/clang
 LD := $(TOOLCHAIN_BIN)/ld.lld
 OBJCOPY := $(TOOLCHAIN_BIN)/llvm-objcopy
 EMBEDDED_STDLIB := $(TOOLCHAIN_BIN)/../lib/swift/embedded/$(SWIFT_TARGET)
+# The Unicode data String needs for comparing, counting characters, and
+# changing case. --gc-sections keeps only the tables a kernel uses.
+SWIFT_LIBS := $(EMBEDDED_STDLIB)/libswiftUnicodeDataTables.a
 
 # BUILD_ROOT can point outside the checkout, such as at a container's own
 # disk, to keep one machine's build output away from another's.
@@ -75,9 +78,8 @@ TEST_TIMEOUT ?= 60
 # -ffreestanding keeps the C importer from reaching for the host's C
 # headers, such as the macOS SDK's or glibc's stdint.h.
 #
-# -function-sections lets the linker drop the parts of the Swift runtime that
-# nothing calls, such as the allocator entry points, so the kernel doesn't
-# need a heap until it uses one.
+# -function-sections lets the linker drop the parts of the Swift runtime,
+# and of the Unicode tables, that a kernel doesn't call.
 SWIFTFLAGS := -target $(SWIFT_TARGET) -swift-version 6 \
 	-enable-experimental-feature Embedded -wmo -parse-as-library \
 	-module-name Kernel -module-cache-path $(BUILD)/module-cache \
@@ -106,7 +108,7 @@ BUILD_INPUTS := Makefile $(ARCH_DIR)/arch.mk
 all: $(KERNEL) $(BOOT_IMAGE)
 
 $(KERNEL): $(ASM_OBJECTS) $(SWIFT_OBJECT) $(C_OBJECTS) $(ARCH_DIR)/linker.ld
-	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJECTS) $(SWIFT_OBJECT) $(C_OBJECTS)
+	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJECTS) $(SWIFT_OBJECT) $(C_OBJECTS) $(SWIFT_LIBS)
 
 $(SWIFT_OBJECT): $(KERNEL_SWIFT_SOURCES) Kernel/Bridge.h $(BUILD_INPUTS) | check-toolchain
 	@mkdir -p $(dir $@)
@@ -139,7 +141,7 @@ $(BUILD)/tests/%/Kernel.o: $(TESTING_SWIFT_SOURCES) $$(wildcard Kernel/Tests/%/*
 .SECONDARY: $(SUITES:%=$(BUILD)/tests/%/Kernel.o) $(TEST_KERNELS)
 
 $(BUILD)/tests/%.elf: $(ASM_OBJECTS) $(TESTING_ASM_OBJECTS) $(BUILD)/tests/%/Kernel.o $(C_OBJECTS) $(ARCH_DIR)/linker.ld
-	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJECTS) $(TESTING_ASM_OBJECTS) $(BUILD)/tests/$*/Kernel.o $(C_OBJECTS)
+	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJECTS) $(TESTING_ASM_OBJECTS) $(BUILD)/tests/$*/Kernel.o $(C_OBJECTS) $(SWIFT_LIBS)
 
 # A flat binary keeps only what's loaded, from the first address to the
 # last, so .bss and the stacks aren't in the file. The Image header's

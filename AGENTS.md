@@ -7,7 +7,7 @@ running on bare metal for `aarch64` and `x86_64` under QEMU.
 
 - `Kernel/Core/` holds portable Swift that every kernel shares: the console,
   number formatting, `panic`, the memory map, the readers for the device
-  tree and PVH's `start_info`, and the page allocator.
+  tree and PVH's `start_info`, the page allocator, and the heap.
 - `Kernel/Arch/<arch>/` holds one architecture: `Boot.S`, `linker.ld`,
   `arch.mk`, `Platform.swift`, and `Exceptions.swift`. What each folder must
   provide is in [Kernel/Arch/README.md](Kernel/Arch/README.md). `ARCH` picks
@@ -61,12 +61,16 @@ suite doesn't show that the real kernel still boots.
 - Follow the `swift-guidelines` skill in `.agents/skills`. Where it
   disagrees with this file or with what Embedded Swift allows, this file
   wins.
-- There's no heap yet. Don't use classes, `Array`, `String`, or string
-  interpolation in the kernel; use structs, `StaticString`, `InlineArray`,
-  and the `Console.write` overloads. `print` works for string literals only.
+- The heap (`Kernel/Core/Heap.swift`) gives the kernel classes, `Array`,
+  `String`, `Dictionary`, and string interpolation. Never allocate in code
+  that runs before `kmain` sets up `pageAllocator` (`Platform.start`, the
+  boot readers, the page allocator, and the heap itself), or during a
+  panic or an exception (`panic`, `Console`, `arch_exception`): the heap
+  may be what broke. Use structs, `StaticString`, `InlineArray`, and the
+  `Console.write` overloads there, as before.
 - The linker drops unused runtime code (`-function-sections` with
-  `--gc-sections`). If a link fails on `posix_memalign` or `free`, something
-  started allocating.
+  `--gc-sections`), and links only the Unicode tables a kernel uses. Using
+  `String` adds about 750 KiB to a kernel.
 - Keep C and assembly to what Swift can't express, in `Kernel/Bridge.h`,
   `Kernel/Runtime/`, and the `Boot.S` files.
 - Name the register, bit, or spec section behind every magic number, as the

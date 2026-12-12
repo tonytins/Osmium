@@ -151,6 +151,16 @@ struct PageAllocator {
         }
     }
 
+    /// Whether `address` is the start of an allocation of exactly one page.
+    func isSinglePage(_ address: UInt) -> Bool {
+        guard address % pageSize == 0, let index = zone(containing: address), let states = zones[index].states else {
+            return false
+        }
+        let page = Int((address - zones[index].start) / pageSize)
+        let next = page + 1 < zones[index].pageCount ? states[page + 1] : Self.free
+        return states[page] == Self.allocationStart && next != Self.continuation
+    }
+
     private func zone(containing address: UInt) -> Int? {
         for index in 0..<zoneCount where zones[index].start <= address && address < zones[index].end {
             return index

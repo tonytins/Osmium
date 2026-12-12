@@ -23,6 +23,7 @@ every suite even after one fails. It fails if any suite did.
 
 ```
 PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
+PASS BadHeapFree: panicked as expected (Can't free this heap memory.)
 PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS BootMemory: 10 of 10 tests passed
@@ -30,9 +31,12 @@ PASS DeviceTree: 26 of 26 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS FragmentedMemory: panicked as expected (The usable memory splits into more than 16 ranges.)
+PASS Heap: 9 of 9 tests passed
+PASS OutOfMemory: panicked as expected (Out of memory.)
 PASS PageAllocator: 10 of 10 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS StartInfo: 13 of 13 tests passed
+PASS SwiftTypes: 4 of 4 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
 ```
 
@@ -137,8 +141,11 @@ its memory map at `memmap_paddr`, 40 bytes in. After changing
 
 A test reports only its first failure. Keep in mind:
 
-- **No heap.** Suites follow the kernel's rules: no classes, `Array`,
-  `String`, or string interpolation. Use `InlineArray` and `StaticString`.
+- **The heap works** in suites, as in the kernel: classes, `Array`,
+  `String`, and interpolation. A suite that allocates can compare
+  `pageAllocator.freePages` before and after, as `SwiftTypes` does, to catch
+  a leak. The harness's own reporting doesn't allocate, so a broken heap
+  still gets reported.
 - **No colons in test names.** A colon ends the name in a `TEST FAIL`
   line, so a test whose name has one fails with a message saying so.
 - **One panic per suite.** A panic ends the kernel. To test a panic or a
