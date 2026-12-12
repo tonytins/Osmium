@@ -72,12 +72,12 @@ interrupts in [architecture.md](./architecture.md#current-limits) are gone.
 
 **0.2.1xx, knowing the machine**
 
-QEMU gives an ELF kernel on aarch64 no device tree, so today the kernel
-doesn't know how much memory it has. Linux's `Image` format gets one.
+QEMU gives an ELF kernel on aarch64 no device tree, so the kernel didn't
+know how much memory it had. Linux's `Image` format gets one.
 
 - [x] Versions: `GitVersion.txt`, the Makefile working out the version, and
   the kernel printing it in its banner.
-- [ ] aarch64 boots as a Linux `Image`, so QEMU passes the device tree's
+- [x] aarch64 boots as a Linux `Image`, so QEMU passes the device tree's
   address in `x0`, and the kernel reads its memory and UART from it.
 - [ ] x86_64 reads the memory map from PVH's `start_info`.
 - [ ] The kernel prints its memory map at boot, with a suite for each
@@ -153,7 +153,8 @@ Worth doing someday, in no order, and not yet given a release.
   `.swift-version` and each upgrade is a change of its own.
 - Everything runs on QEMU only. The UARTs, power-off, and memory layout are
   QEMU's, and nothing has run on real hardware.
-- Booting aarch64 as a Linux `Image` hasn't been tried yet.
+- The device tree reader has only read the trees QEMU makes. Firmware on
+  real hardware writes paths, aliases, and buses it refuses today.
 - The heap will be the first use of Embedded Swift's allocation hooks on
   bare metal here; a bug in the allocator lands in every class and array.
 - QEMU's version differs between machines: 11.1 on macOS, 8.2 on Ubuntu
@@ -163,5 +164,6 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-12 | minor | aarch64 boots as a Linux `Image`, and reads its memory and console UART from the device tree QEMU passes in `x0`. kmain now takes what the boot loader passed on both architectures, and aarch64 prints its memory at boot. |
 | 2026-12-12 | minor | 0.2.1xx begins, with `GitVersion.txt` at `0.2.100`. Versions land: `tools/version.sh` follows the GitVersion plugin's rules, with CityLimits' `GitVersion.env`, and the kernel prints its version at boot. |
 | 2026-12-12 | major | The roadmap starts, by my decision: releases named after the brightest stars, versions worked out by the Makefile from `GitVersion.txt`, and no scorecard for now. The foundations are 0.1, Sirius, complete. 0.2, Canopus, memory and time, is in development. The desktop's direction waits for 0.5. |

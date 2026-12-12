@@ -4,7 +4,8 @@
 // .note.Xen note below and jumps there in 32-bit protected mode, with
 // paging off, flat segments, and no stack (PVH boot ABI, in Xen's
 // docs/misc/pvh.pandoc). _start checks for long mode, builds page tables,
-// switches to 64-bit mode, installs the exception handlers, and calls kmain.
+// switches to 64-bit mode, installs the exception handlers, and calls kmain
+// with start_info's address.
 
 // Xen ELF note type 18, XEN_ELFNOTE_PHYS32_ENTRY: the 32-bit entry address.
     .section .note.Xen, "a", @note
@@ -21,6 +22,11 @@
 _start:
     cli
     cld
+
+    // PVH passes the start_info structure's address in ebx. CPUID
+    // overwrites ebx, so keep it in ebp, which nothing below uses, for
+    // kmain.
+    mov     %ebx, %ebp
 
     // Long mode needs CPUID leaf 0x80000001, and its EDX bit 29 (LM).
     mov     $0x80000000, %eax
@@ -134,6 +140,7 @@ long_mode:
     loop    1b
     lidt    idt_pointer
 
+    mov     %ebp, %edi              // start_info's address, zero-extended
     call    kmain                   // never returns
     jmp     arch_halt
 

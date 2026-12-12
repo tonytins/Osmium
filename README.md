@@ -33,13 +33,16 @@ swift test                 # host tool tests
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on aarch64 (QEMU virt)
-Kernel image 0x0000000040080000 to 0x0000000040095940 (87 KiB)
+Kernel image 0x0000000040080000 to 0x0000000040098020 (97 KiB)
+Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
 Nothing left to do. Powering off.
 ```
 
 `make test` runs each suite in `Kernel/Tests` as its own kernel:
 
 ```
+PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
+PASS DeviceTree: 21 of 21 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS Runtime: 5 of 5 tests passed

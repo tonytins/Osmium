@@ -29,8 +29,8 @@ error: .../XcodeDefault.xctoolchain/usr/bin/ld.lld not found. The kernel needs a
 ## Building
 
 ```sh
-make                       # build/aarch64/osmium.elf
-make ARCH=x86_64           # build/x86_64/osmium.elf
+make                       # build/aarch64/osmium.elf, and osmium.bin, which QEMU boots
+make ARCH=x86_64           # build/x86_64/osmium.elf, which QEMU boots
 make clean                 # remove build/
 make version               # print the version the build will use
 ```
@@ -99,7 +99,7 @@ architecture's `arch.mk`.
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on x86_64 (QEMU q35)
-Kernel image 0x0000000000100000 to 0x0000000000118230 (97 KiB)
+Kernel image 0x0000000000100000 to 0x0000000000118250 (97 KiB)
 Nothing left to do. Powering off.
 ```
 
@@ -128,9 +128,10 @@ $ lldb build/aarch64/osmium.elf
 
 - `target modules load --slide 0` is needed. Without it, lldb doesn't know
   where the kernel is loaded, and breakpoints never trigger.
-- On aarch64, the first stop prints
-  `error: 0xffffffffffffffff can't be resolved`. lldb is trying to unwind
-  from the entry point, where there's no stack yet. It's harmless.
+- On aarch64, the first stop is at `0x40000000`, in four instructions QEMU
+  wrote there to pass the device tree's address in `x0` and jump to the
+  kernel. They have no symbols. lldb loads `osmium.elf` while QEMU boots
+  `osmium.bin`, which is the same code at the same addresses.
 - The kernel is built with `-Osize`, so frames are marked `[opt]`, and
   some variables show as unavailable.
 - The kernel's serial output appears in the `make debug` terminal.
@@ -192,6 +193,13 @@ kernel, a panic stops QEMU instead.
 ## Troubleshooting
 
 - **`Unsupported ARCH`**: the name has to match a folder in `Kernel/Arch/`.
+- **`KERNEL PANIC: Can't read the device tree.`** on aarch64: the next line
+  says why. `The boot loader passed no device tree.` means QEMU was given
+  `osmium.elf` rather than `osmium.bin`; QEMU only passes a device tree to
+  an Image.
+- **`KERNEL PANIC: Osmium was loaded at the wrong address.`** on aarch64:
+  the loader didn't put the Image 512 KiB into RAM at `0x40080000`, where
+  it was linked to run.
 - **`version.sh: ...`**: `GitVersion.txt` or `GitVersion.env` has something
   the script can't read; the message names it. See [Versions](#versions).
 - **`has no Embedded Swift library for ...`**: `swiftc` on your `PATH` is

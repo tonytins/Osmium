@@ -26,6 +26,9 @@ with checks for a kernel. The rules it checks against are in
 - **Hardware:** Does every register, bit, port, and address name where it
   comes from: a register, a spec section, or QEMU's machine? Is anything
   QEMU-specific called out as such?
+- **Boot loader data:** Is everything read from what the boot loader
+  passed, such as the device tree, bounds-checked before it's read, with
+  anything unsupported refused rather than guessed at?
 - **Assembly and C:** Is it limited to what Swift can't express, in
   `Bridge.h`, `Runtime/`, or a `Boot.S`? Do the declarations in `Bridge.h`
   match the definitions?

@@ -1,0 +1,322 @@
+/// The device tree reader, on QEMU's own virt device tree and on copies of
+/// it with one thing broken.
+enum Suite {
+    static let name: StaticString = "DeviceTree"
+
+    static func run(_ run: inout TestRun) {
+        #if arch(arm64)
+        run.test("the boot's device tree gives QEMU's memory") { context in
+            // arch.mk boots QEMU with -m 128M.
+            context.expect(context.memory.count == 1, "one memory range")
+            context.expect(
+                context.memory[0] == MemoryRange(start: 0x4000_0000, size: 128 * 1024 * 1024),
+                "128 MiB at the start of RAM",
+            )
+        }
+        #endif
+
+        run.test("reads the memory in QEMU's device tree") { context in
+            guard let memory = try? DeviceTree(fixture()).memory() else {
+                context.expect(false, "the fixture reads")
+                return
+            }
+            context.expect(memory.count == 1, "one memory range")
+            context.expect(memory[0] == MemoryRange(start: 0x4000_0000, size: 0x800_0000), "128 MiB at 0x40000000")
+        }
+        run.test("finds the console stdout-path names") { context in
+            guard let console = try? DeviceTree(fixture()).console() else {
+                context.expect(false, "the fixture reads")
+                return
+            }
+            context.expect(console.address == 0x0900_0000, "the PL011's address")
+            context.expect(console.size == 0x1000, "the PL011's register size")
+            context.expect(console.isCompatible(with: "arm,pl011"), "first compatible string")
+            context.expect(console.isCompatible(with: "arm,primecell"), "second compatible string")
+            context.expect(!console.isCompatible(with: "arm,pl01"), "a prefix isn't a match")
+            context.expect(!console.isCompatible(with: "ns16550a"), "another UART")
+        }
+        run.test("reads a device tree from its address") { context in
+            let tree = try? DeviceTree(address: fixture_virt_dtb_address())
+            context.expect(tree != nil, "the fixture reads from its address")
+            context.expect(error(atAddress: 0) == .missing, "address zero is no device tree")
+            context.expect(error(atAddress: fixture_virt_dtb_address() + 4) == .misaligned, "unaligned address")
+        }
+        run.test("a range can end at the top of the address space") { context in
+            // The largest end a MemoryRange can hold is UInt.max itself.
+            let tree = changedFixture { bytes in
+                let reg = valueOffset(node: "memory@40000000", property: "reg")!
+                put64(bytes, at: reg, UInt64(UInt.max) - 0x1000)
+                put64(bytes, at: reg + 8, 0x1000)
+            }
+            let memory = try? DeviceTree(tree).memory()
+            context.expect(memory?[0].end == UInt.max, "end is UInt.max")
+        }
+
+        run.test("refuses a bad magic number") { context in
+            let tree = changedFixture { put32($0, at: 0, 0xD00D_FEEE) }
+            context.expect(error(reading: tree) == .badMagic, "magic number")
+        }
+        run.test("refuses a format newer than version 17") { context in
+            // last_comp_version, at offset 24.
+            let tree = changedFixture { put32($0, at: 24, 18) }
+            context.expect(error(reading: tree) == .unsupportedVersion, "last compatible version 18")
+        }
+        run.test("refuses a format older than version 17") { context in
+            // version, at offset 20.
+            let tree = changedFixture { put32($0, at: 20, 16) }
+            context.expect(error(reading: tree) == .unsupportedVersion, "version 16")
+        }
+        run.test("refuses a blob shorter than its header says") { context in
+            let tree = changedFixture(dropping: 1)
+            context.expect(error(reading: tree) == .truncated, "one byte short")
+            let header = changedFixture(dropping: fixture().count - 39)
+            context.expect(error(reading: header) == .truncated, "shorter than a header")
+        }
+        run.test("refuses a size over 2 MiB") { context in
+            let tree = changedFixture { put32($0, at: 4, 2 * 1024 * 1024 + 1) }
+            context.expect(error(reading: tree) == .tooLarge, "totalsize")
+        }
+        run.test("refuses a structure block past the end") { context in
+            // size_dt_struct, at offset 36.
+            let tree = changedFixture { put32($0, at: 36, 0x10_0000) }
+            context.expect(error(reading: tree) == .malformed, "size_dt_struct")
+        }
+        run.test("refuses a property longer than its block") { context in
+            let tree = changedFixture { bytes in
+                let value = valueOffset(node: "", property: "#address-cells")!
+                // The length is two words before the value.
+                put32(bytes, at: value - 8, 0x10_0000)
+            }
+            context.expect(error(reading: tree) == .malformed, "property length")
+        }
+        run.test("refuses a property name outside the strings") { context in
+            let tree = changedFixture { bytes in
+                let value = valueOffset(node: "", property: "#address-cells")!
+                put32(bytes, at: value - 4, 0x10_0000)
+            }
+            context.expect(error(reading: tree) == .malformed, "name offset")
+        }
+        run.test("refuses a root that never closes") { context in
+            let tree = changedFixture { bytes in
+                // The structure block ends with the root's END_NODE, then
+                // END. Make the END_NODE a NOP.
+                let end = structureEnd()
+                put32(bytes, at: end - 8, 0x4)
+            }
+            context.expect(error(reading: tree) == .malformed, "unbalanced nodes")
+        }
+        run.test("refuses an unknown token") { context in
+            let tree = changedFixture { put32($0, at: structureEnd() - 4, 0x7) }
+            context.expect(error(reading: tree) == .malformed, "token 7")
+        }
+        run.test("refuses address cells it can't hold") { context in
+            let tree = changedFixture { bytes in
+                put32(bytes, at: valueOffset(node: "", property: "#address-cells")!, 3)
+            }
+            context.expect(error(reading: tree) == .unsupportedCells, "three address cells")
+        }
+        run.test("refuses a range past the address space") { context in
+            let tree = changedFixture { bytes in
+                let reg = valueOffset(node: "memory@40000000", property: "reg")!
+                put64(bytes, at: reg, UInt64(UInt.max) - 0xFFF)
+            }
+            context.expect(error(reading: tree) == .rangeOverflows, "start plus size overflows")
+        }
+        run.test("refuses a tree with no memory") { context in
+            let tree = changedFixture { bytes in
+                write(bytes, at: valueOffset(node: "memory@40000000", property: "device_type")!, "memorx")
+            }
+            context.expect(error(reading: tree) == .noMemory, "no memory node")
+        }
+        run.test("refuses a console it can't find") { context in
+            let alias = changedStdoutPath("serial0")
+            context.expect(error(reading: alias) == .consoleIsAlias, "an alias")
+            let deeper = changedStdoutPath("/bus/pl011")
+            context.expect(error(reading: deeper) == .consoleNotOnRoot, "a node below the root's children")
+            let missing = changedStdoutPath("/pl011@9000001")
+            context.expect(error(reading: missing) == .consoleNotFound, "a node that isn't there")
+            let empty = changedStdoutPath("")
+            context.expect(error(reading: empty) == .consoleNotFound, "an empty path")
+        }
+        run.test("ignores options after the console's path") { context in
+            let tree = changedFixture { bytes in
+                // Make room for options: rename the UART one character
+                // shorter, which pads to the same 16 bytes, and grow the
+                // stdout-path value into its one byte of padding.
+                write(bytes, at: nodeNameOffset("pl011@9000000")!, "pl011@900000\0")
+                let value = valueOffset(node: "chosen", property: "stdout-path")!
+                put32(bytes, at: value - 8, 16)
+                write(bytes, at: value, "/pl011@900000:9\0")
+            }
+            context.expect(error(reading: tree) == nil, "the tree still reads")
+            context.expect((try? DeviceTree(tree).console().address) == 0x0900_0000, "the path without its options")
+        }
+
+        run.test("a memory map holds 16 ranges") { context in
+            var map = MemoryMap()
+            var accepted = 0
+            for index in 0..<17 where map.append(MemoryRange(start: UInt(index) * 0x1000, size: 0x1000)) {
+                accepted += 1
+            }
+            context.expect(accepted == MemoryMap.capacity, "16 ranges, then full")
+            context.expect(map.count == 16, "count")
+            context.expect(map.totalSize == 16 * 0x1000, "total size")
+        }
+    }
+
+    // MARK: - Reading
+
+    /// The error reading `bytes` as a device tree, its memory, and its
+    /// console, or nil if all three read.
+    private static func error(reading bytes: UnsafeRawBufferPointer) -> DeviceTreeError? {
+        do throws(DeviceTreeError) {
+            let tree = try DeviceTree(bytes)
+            _ = try tree.memory()
+            _ = try tree.console()
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    private static func error(atAddress address: UInt) -> DeviceTreeError? {
+        do throws(DeviceTreeError) {
+            _ = try DeviceTree(address: address)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    // MARK: - The fixture
+
+    private static func fixture() -> UnsafeRawBufferPointer {
+        UnsafeRawBufferPointer(start: UnsafeRawPointer(bitPattern: fixture_virt_dtb_address()), count: fixture_virt_dtb_size())
+    }
+
+    /// Copies the fixture into the scratch buffer, lets `change` edit the
+    /// copy, and returns it without its last `dropping` bytes.
+    private static func changedFixture(
+        dropping: Int = 0,
+        _ change: (UnsafeMutableRawBufferPointer) -> Void = { _ in },
+    ) -> UnsafeRawBufferPointer {
+        let source = fixture()
+        precondition(source.count <= fixture_scratch_size(), "the scratch buffer is too small for the fixture")
+        let copy = UnsafeMutableRawBufferPointer(
+            start: UnsafeMutableRawPointer(bitPattern: fixture_scratch_address()),
+            count: source.count,
+        )
+        copy.copyMemory(from: source)
+        change(copy)
+        return UnsafeRawBufferPointer(rebasing: copy[0..<(source.count - dropping)])
+    }
+
+    /// The fixture with `/chosen`'s `stdout-path` replaced by `path`, which
+    /// must fit in the original's 15 bytes.
+    private static func changedStdoutPath(_ path: StaticString) -> UnsafeRawBufferPointer {
+        changedFixture { bytes in
+            let value = valueOffset(node: "chosen", property: "stdout-path")!
+            for index in 0..<15 {
+                bytes[value + index] = 0
+            }
+            write(bytes, at: value, path)
+        }
+    }
+
+    // Header fields, from the Devicetree Specification v0.4, section 5.2.
+
+    private static func structureStart() -> Int { Int(read32(fixture(), at: 8)) }
+    private static func structureEnd() -> Int { structureStart() + Int(read32(fixture(), at: 36)) }
+
+    /// Where the value of `property` is in the fixture, in `node`, a child
+    /// of the root, or the root itself when `node` is empty. A small walk of
+    /// its own, so the tests don't trust the reader to find what they
+    /// break.
+    private static func valueOffset(node: StaticString, property: StaticString) -> Int? {
+        let bytes = fixture()
+        let strings = Int(read32(bytes, at: 12))
+        var offset = structureStart()
+        var depth = -1
+        var inNode = false
+        while offset < structureEnd() {
+            let token = read32(bytes, at: offset)
+            offset += 4
+            switch token {
+            case 0x1:
+                depth += 1
+                var end = offset
+                while bytes[end] != 0 { end += 1 }
+                inNode = depth <= 1 && matches(bytes, offset..<end, node) && (depth == 0) == (node.utf8CodeUnitCount == 0)
+                offset = (end + 4) & ~3
+            case 0x2:
+                depth -= 1
+                inNode = false
+            case 0x3:
+                let length = Int(read32(bytes, at: offset))
+                let nameStart = strings + Int(read32(bytes, at: offset + 4))
+                offset += 8
+                var nameEnd = nameStart
+                while bytes[nameEnd] != 0 { nameEnd += 1 }
+                if inNode, matches(bytes, nameStart..<nameEnd, property) {
+                    return offset
+                }
+                offset = (offset + length + 3) & ~3
+            default:
+                break
+            }
+        }
+        return nil
+    }
+
+    /// Where a node's name is in the fixture's structure block.
+    private static func nodeNameOffset(_ name: StaticString) -> Int? {
+        let bytes = fixture()
+        var offset = structureStart()
+        while offset + 4 + name.utf8CodeUnitCount < structureEnd() {
+            if read32(bytes, at: offset) == 0x1,
+                matches(bytes, (offset + 4)..<(offset + 4 + name.utf8CodeUnitCount), name),
+                bytes[offset + 4 + name.utf8CodeUnitCount] == 0
+            {
+                return offset + 4
+            }
+            offset += 4
+        }
+        return nil
+    }
+
+    private static func matches(_ bytes: UnsafeRawBufferPointer, _ range: Range<Int>, _ text: StaticString) -> Bool {
+        text.withUTF8Buffer { expected in
+            guard expected.count == range.count else { return false }
+            for index in 0..<expected.count where bytes[range.lowerBound + index] != expected[index] {
+                return false
+            }
+            return true
+        }
+    }
+
+    // MARK: - Big-endian bytes
+
+    private static func read32(_ bytes: UnsafeRawBufferPointer, at offset: Int) -> UInt32 {
+        UInt32(bytes[offset]) << 24 | UInt32(bytes[offset + 1]) << 16
+            | UInt32(bytes[offset + 2]) << 8 | UInt32(bytes[offset + 3])
+    }
+
+    private static func put32(_ bytes: UnsafeMutableRawBufferPointer, at offset: Int, _ value: UInt32) {
+        for index in 0..<4 {
+            bytes[offset + index] = UInt8(truncatingIfNeeded: value >> UInt32(24 - index * 8))
+        }
+    }
+
+    private static func put64(_ bytes: UnsafeMutableRawBufferPointer, at offset: Int, _ value: UInt64) {
+        put32(bytes, at: offset, UInt32(truncatingIfNeeded: value >> 32))
+        put32(bytes, at: offset + 4, UInt32(truncatingIfNeeded: value))
+    }
+
+    private static func write(_ bytes: UnsafeMutableRawBufferPointer, at offset: Int, _ text: StaticString) {
+        text.withUTF8Buffer { source in
+            for index in 0..<source.count {
+                bytes[offset + index] = source[index]
+            }
+        }
+    }
+}

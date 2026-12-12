@@ -1,9 +1,9 @@
 /// The kernel's entry point. Each architecture's Boot.S calls it once, on
-/// the first core, with a stack set up and `.bss` zeroed.
+/// the first core, with a stack set up, `.bss` zeroed, and the address of
+/// what the boot loader passed: a device tree on aarch64, PVH's start_info
+/// on x86_64.
 @_cdecl("kmain")
-func kmain() -> Never {
-    Platform.checkBootState()
-
+func kmain(_ bootArgument: UInt) -> Never {
     Console.write("Osmium ")
     Console.write(Version.text)
     Console.write(" booting on ")
@@ -11,6 +11,8 @@ func kmain() -> Never {
     Console.write(" (")
     Console.write(Platform.machine)
     Console.write(")\n")
+
+    let memory = Platform.start(bootArgument: bootArgument)
 
     let start = kernel_image_start()
     let end = kernel_image_end()
@@ -22,6 +24,30 @@ func kmain() -> Never {
     Console.write(decimal: (end - start + 1023) / 1024)
     Console.write(" KiB)\n")
 
+    for index in 0..<memory.count {
+        let range = memory[index]
+        Console.write("Memory ")
+        Console.write(hex: range.start)
+        Console.write(" to ")
+        Console.write(hex: range.end)
+        Console.write(" (")
+        writeSize(range.size)
+        Console.write(")\n")
+    }
+
     Console.write("Nothing left to do. Powering off.\n")
     Platform.powerOff()
+}
+
+/// Writes a size in MiB when it's a whole number of them, and in KiB
+/// otherwise, rounded up.
+private func writeSize(_ bytes: UInt) {
+    let mebibyte: UInt = 1024 * 1024
+    if bytes % mebibyte == 0 {
+        Console.write(decimal: bytes / mebibyte)
+        Console.write(" MiB")
+    } else {
+        Console.write(decimal: bytes / 1024 + (bytes % 1024 == 0 ? 0 : 1))
+        Console.write(" KiB")
+    }
 }

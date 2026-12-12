@@ -33,6 +33,27 @@ static inline uintptr_t kernel_image_end(void) {
     return (uintptr_t)__kernel_end;
 }
 
+// Test fixtures, from Testing/Fixtures.S. Only test kernels link them.
+static inline uintptr_t fixture_virt_dtb_address(void) {
+    extern char fixture_virt_dtb[];
+    return (uintptr_t)fixture_virt_dtb;
+}
+
+static inline size_t fixture_virt_dtb_size(void) {
+    extern char fixture_virt_dtb[], fixture_virt_dtb_end[];
+    return (size_t)(fixture_virt_dtb_end - fixture_virt_dtb);
+}
+
+static inline uintptr_t fixture_scratch_address(void) {
+    extern char fixture_scratch[];
+    return (uintptr_t)fixture_scratch;
+}
+
+static inline size_t fixture_scratch_size(void) {
+    extern char fixture_scratch[], fixture_scratch_end[];
+    return (size_t)(fixture_scratch_end - fixture_scratch);
+}
+
 #if defined(__aarch64__)
 uint64_t arch_current_el(void);
 void arch_psci_system_off(void);

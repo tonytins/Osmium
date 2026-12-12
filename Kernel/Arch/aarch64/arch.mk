@@ -7,6 +7,10 @@ CLANG_TARGET := aarch64-none-elf
 ARCH_SWIFTFLAGS := -Xcc -mstrict-align
 ARCH_CFLAGS := -mstrict-align
 
+# QEMU boots a flat Linux arm64 Image (see Boot.S), which is how it knows to
+# pass a device tree in x0.
+BOOT_IMAGE_FORMAT := binary
+
 QEMU := qemu-system-aarch64
 QEMU_FLAGS := -M virt -cpu cortex-a72 -m 128M
 

@@ -22,6 +22,8 @@ swift test                 # the host tools' tests
 every suite even after one fails. It fails if any suite did.
 
 ```
+PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
+PASS DeviceTree: 21 of 21 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS Runtime: 5 of 5 tests passed
@@ -88,6 +90,34 @@ The harness, in `Kernel/Testing/Testing.swift`:
 | `context.expect(_ capture:, equals:, _ message:)` | Fails the test if a `TextCapture` doesn't hold exactly the text given, and reports what it held |
 | `context.expectPanic(_ message:)` | Says the test will end the suite in a panic whose message starts with `message` |
 | `TextCapture` | Collects up to 32 bytes of output, such as a formatter's, to compare |
+| `context.memory` | The memory map `Platform.start(bootArgument:)` read when the suite booted |
+
+A test kernel starts the platform just after `SUITE START`, so a panic
+while reading what the boot loader passed, such as a bad device tree, fails
+the suite as an unexpected panic.
+
+### Fixtures
+
+`Kernel/Testing/Fixtures.S` puts data into every test kernel, each piece
+in its own section, so the linker drops what a suite doesn't use.
+`Kernel/Bridge.h` gives Swift its address and size.
+
+| Fixture | Holds |
+| --- | --- |
+| `fixture_virt_dtb_address()`, `fixture_virt_dtb_size()` | QEMU's device tree for `-M virt -cpu cortex-a72 -m 128M`, from `Fixtures/virt.dtb` |
+| `fixture_scratch_address()`, `fixture_scratch_size()` | 16 KiB of zeroed memory, for a copy of a fixture a test changes |
+
+`DeviceTree` reads the device tree fixture as it is, then copies it to the
+scratch memory with one thing broken for each failure it checks. To
+refresh the fixture from a newer QEMU:
+
+```sh
+qemu-system-aarch64 -M virt,dumpdtb=virt.dtb -cpu cortex-a72 -m 128M
+dtc -I dtb -O dtb virt.dtb -o Kernel/Testing/Fixtures/virt.dtb
+```
+
+`dtc` packs it, dropping the free space QEMU leaves, from 1 MiB to about
+8 KiB.
 
 A test reports only its first failure. Keep in mind:
 

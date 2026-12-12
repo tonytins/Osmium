@@ -8,15 +8,16 @@
 ///     TEST FAIL <test>: <message>
 ///     SUITE EXPECT PANIC <message prefix>
 ///     SUITE DONE <passed>/<total>
+///
+/// The platform starts after `SUITE START`, so a panic while reading what
+/// the boot loader passed fails the suite as an unexpected panic.
 @_cdecl("kmain")
-func kmain() -> Never {
-    Platform.checkBootState()
-
+func kmain(_ bootArgument: UInt) -> Never {
     Console.write("SUITE START ")
     Console.write(Suite.name)
     Console.write("\n")
 
-    var run = TestRun()
+    var run = TestRun(memory: Platform.start(bootArgument: bootArgument))
     Suite.run(&run)
 
     Console.write("SUITE DONE ")
@@ -31,11 +32,13 @@ func kmain() -> Never {
 struct TestRun {
     private(set) var passed: UInt = 0
     private(set) var failed: UInt = 0
+    /// The memory map `Platform.start` returned, for tests to check.
+    let memory: MemoryMap
 
     /// Runs `body` as one test. Its name can't contain a colon, which ends
     /// the name in a `TEST FAIL` line.
     mutating func test(_ name: StaticString, _ body: (inout TestContext) -> Void) {
-        var context = TestContext()
+        var context = TestContext(memory: memory)
         if contains(name, UInt8(ascii: ":")) {
             context.expect(false, "test names can't contain ':'")
         } else {
@@ -66,8 +69,14 @@ struct TestRun {
 
 /// Collects a test's failures. Only the first one is reported.
 struct TestContext {
+    /// The memory map `Platform.start` returned when the test kernel booted.
+    let memory: MemoryMap
     fileprivate var failure: StaticString?
     fileprivate var captured: TextCapture?
+
+    fileprivate init(memory: MemoryMap) {
+        self.memory = memory
+    }
 
     /// Tells the runner that this test ends the suite in a panic whose
     /// message starts with `message`. Call it just before the code that

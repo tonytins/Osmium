@@ -1,8 +1,8 @@
 /*
  * Memory layout for QEMU's virt machine. RAM starts at 0x40000000, and the
- * kernel starts 512 KiB in, at the same offset Linux uses. QEMU doesn't put
- * a device tree in RAM for an ELF kernel (checked by dumping RAM with QEMU
- * 11.1), so nothing else is there yet.
+ * kernel starts 512 KiB in, at the text_offset its Image header in Boot.S
+ * asks for. QEMU puts its device tree further up in RAM and passes its
+ * address in x0.
  */
 ENTRY(_start)
 
@@ -43,6 +43,9 @@ SECTIONS
     }
 
     __kernel_end = .;
+    /* The Image header's image_size: how much memory the loader must leave
+       free for the kernel, .bss and stacks included. */
+    __kernel_size = __kernel_end - __kernel_start;
 
     /DISCARD/ : {
         *(.comment)

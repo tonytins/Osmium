@@ -6,7 +6,13 @@ enum Platform {
 
     /// Nothing left to check: Boot.S stops before Swift if the CPU has no
     /// long mode, and the kernel can't reach this point any other way.
-    static func checkBootState() {}
+    ///
+    /// `bootArgument` is the address of PVH's start_info structure, which
+    /// holds the memory map. Osmium doesn't read it yet, so the map is
+    /// empty.
+    static func start(bootArgument: UInt) -> MemoryMap {
+        MemoryMap()
+    }
 
     /// Writes one byte to the COM1 serial port (I/O port 0x3F8), waiting
     /// until the 16550 UART can take it: line status register 0x3FD, bit 5

@@ -1,7 +1,8 @@
 # Builds the Osmium kernel for one architecture, boots it in QEMU, and runs
 # the kernel test suites.
 #
-#   make                  build build/$(ARCH)/osmium.elf
+#   make                  build build/$(ARCH)/osmium.elf, and the image
+#                         QEMU boots if that's another file
 #   make run              build and boot; the serial port is your terminal,
 #                         and Ctrl-C quits
 #   make test             build every suite in Kernel/Tests and run each one
@@ -30,6 +31,7 @@ SWIFTC ?= swiftc
 TOOLCHAIN_BIN ?= $(shell $(SWIFTC) -print-target-info 2>/dev/null | sed -n 's|.*"runtimeResourcePath": "\(.*\)/lib/swift".*|\1/bin|p')
 CLANG := $(TOOLCHAIN_BIN)/clang
 LD := $(TOOLCHAIN_BIN)/ld.lld
+OBJCOPY := $(TOOLCHAIN_BIN)/llvm-objcopy
 EMBEDDED_STDLIB := $(TOOLCHAIN_BIN)/../lib/swift/embedded/$(SWIFT_TARGET)
 
 # BUILD_ROOT can point outside the checkout, such as at a container's own
@@ -38,21 +40,36 @@ BUILD_ROOT ?= build
 BUILD := $(BUILD_ROOT)/$(ARCH)
 KERNEL := $(BUILD)/osmium.elf
 
+# What QEMU boots: the ELF itself, or, when arch.mk sets
+# BOOT_IMAGE_FORMAT := binary, a flat copy of it made with llvm-objcopy,
+# such as a Linux arm64 Image. lldb and llvm-symbolizer always use the ELF.
+ifeq ($(BOOT_IMAGE_FORMAT),binary)
+BOOT_SUFFIX := .bin
+else
+BOOT_SUFFIX := .elf
+endif
+BOOT_IMAGE := $(BUILD)/osmium$(BOOT_SUFFIX)
+
 CORE_SWIFT_SOURCES := $(sort $(wildcard Kernel/Core/*.swift) $(wildcard $(ARCH_DIR)/*.swift))
 # The real kernel prints its version; test kernels don't, so a new commit
 # doesn't rebuild every suite.
 VERSION_SWIFT := $(BUILD)/generated/Version.swift
 KERNEL_SWIFT_SOURCES := $(CORE_SWIFT_SOURCES) $(sort $(wildcard Kernel/Main/*.swift)) $(VERSION_SWIFT)
 TESTING_SWIFT_SOURCES := $(CORE_SWIFT_SOURCES) $(sort $(wildcard Kernel/Testing/*.swift))
+# Test fixtures, such as a device tree included with .incbin. Every test
+# kernel links them, and --gc-sections drops the ones a suite doesn't use.
+TESTING_ASM_SOURCES := $(sort $(wildcard Kernel/Testing/*.S))
 C_SOURCES := $(sort $(wildcard Kernel/Runtime/*.c))
 ASM_SOURCES := $(sort $(wildcard $(ARCH_DIR)/*.S))
 
 SWIFT_OBJECT := $(BUILD)/swift/Kernel.o
 C_OBJECTS := $(C_SOURCES:Kernel/%.c=$(BUILD)/%.o)
 ASM_OBJECTS := $(ASM_SOURCES:Kernel/%.S=$(BUILD)/%.o)
+TESTING_ASM_OBJECTS := $(TESTING_ASM_SOURCES:Kernel/%.S=$(BUILD)/%.o)
 
 SUITES ?= $(sort $(notdir $(patsubst %/,%,$(dir $(wildcard Kernel/Tests/*/*.swift)))))
 TEST_KERNELS := $(SUITES:%=$(BUILD)/tests/%.elf)
+TEST_BOOT_IMAGES := $(SUITES:%=$(BUILD)/tests/%$(BOOT_SUFFIX))
 TEST_TIMEOUT ?= 60
 
 # -ffreestanding keeps the C importer from reaching for the host's C
@@ -86,7 +103,7 @@ BUILD_INPUTS := Makefile $(ARCH_DIR)/arch.mk
 .PHONY: all run test debug debug-stop version clean check-toolchain help FORCE
 .SECONDEXPANSION:
 
-all: $(KERNEL)
+all: $(KERNEL) $(BOOT_IMAGE)
 
 $(KERNEL): $(ASM_OBJECTS) $(SWIFT_OBJECT) $(C_OBJECTS) $(ARCH_DIR)/linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJECTS) $(SWIFT_OBJECT) $(C_OBJECTS)
@@ -117,12 +134,18 @@ $(BUILD)/tests/%/Kernel.o: $(TESTING_SWIFT_SOURCES) $$(wildcard Kernel/Tests/%/*
 	@mkdir -p $(dir $@)
 	$(SWIFTC) $(SWIFTFLAGS) -D KERNEL_TESTS -c $(TESTING_SWIFT_SOURCES) $(wildcard Kernel/Tests/$*/*.swift) -o $@
 
-# Keep each suite's Swift object, which Make would otherwise delete as an
-# intermediate file and rebuild on every run.
-.SECONDARY: $(SUITES:%=$(BUILD)/tests/%/Kernel.o)
+# Keep each suite's Swift object and ELF, which Make would otherwise delete
+# as intermediate files and rebuild on every run.
+.SECONDARY: $(SUITES:%=$(BUILD)/tests/%/Kernel.o) $(TEST_KERNELS)
 
-$(BUILD)/tests/%.elf: $(ASM_OBJECTS) $(BUILD)/tests/%/Kernel.o $(C_OBJECTS) $(ARCH_DIR)/linker.ld
-	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJECTS) $(BUILD)/tests/$*/Kernel.o $(C_OBJECTS)
+$(BUILD)/tests/%.elf: $(ASM_OBJECTS) $(TESTING_ASM_OBJECTS) $(BUILD)/tests/%/Kernel.o $(C_OBJECTS) $(ARCH_DIR)/linker.ld
+	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJECTS) $(TESTING_ASM_OBJECTS) $(BUILD)/tests/$*/Kernel.o $(C_OBJECTS)
+
+# A flat binary keeps only what's loaded, from the first address to the
+# last, so .bss and the stacks aren't in the file. The Image header's
+# image_size tells the loader how much room they need.
+$(BUILD)/%.bin: $(BUILD)/%.elf
+	$(OBJCOPY) -O binary $< $@
 
 $(BUILD)/%.o: Kernel/%.c $(BUILD_INPUTS) | check-toolchain
 	@mkdir -p $(dir $@)
@@ -135,17 +158,18 @@ $(BUILD)/%.o: Kernel/%.S $(BUILD_INPUTS) | check-toolchain
 check-toolchain:
 	@test -n "$(TOOLCHAIN_BIN)" || { echo "error: couldn't run '$(SWIFTC) -print-target-info'. Install a swift.org toolchain, or set SWIFTC." >&2; exit 1; }
 	@test -x "$(LD)" || { echo "error: $(LD) not found. The kernel needs a swift.org toolchain, which includes ld.lld." >&2; exit 1; }
+	@test -x "$(OBJCOPY)" || { echo "error: $(OBJCOPY) not found. The kernel needs a swift.org toolchain, which includes llvm-objcopy." >&2; exit 1; }
 	@test -d "$(EMBEDDED_STDLIB)" || { echo "error: $(EMBEDDED_STDLIB) not found. This toolchain has no Embedded Swift library for $(SWIFT_TARGET); use a swift.org toolchain, not Xcode's." >&2; exit 1; }
 
-run: $(KERNEL)
-	$(QEMU) $(QEMU_FLAGS) $(QEMU_RUN_FLAGS) -kernel $(KERNEL)
+run: $(BOOT_IMAGE)
+	$(QEMU) $(QEMU_FLAGS) $(QEMU_RUN_FLAGS) -kernel $(BOOT_IMAGE)
 
 # Runs every suite, even after one fails, and fails if any did.
 # TEST_RUNNER_FLAGS passes options to osmium-test, such as --format json.
-test: $(TEST_KERNELS)
+test: $(TEST_BOOT_IMAGES)
 	$(SWIFT) build --product osmium-test
 	@runner="$$($(SWIFT) build --show-bin-path)/osmium-test"; status=0; \
-	for kernel in $(TEST_KERNELS); do \
+	for kernel in $(TEST_BOOT_IMAGES); do \
 		"$$runner" --timeout $(TEST_TIMEOUT) $(TEST_RUNNER_FLAGS) -- \
 			$(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_FLAGS) $(QEMU_RUN_FLAGS) -kernel "$$kernel" || status=1; \
 	done; \
@@ -155,12 +179,12 @@ test: $(TEST_KERNELS)
 # wait=on, so it prints "QEMU waiting for connection" once the server is
 # listening and runs nothing until a debugger attaches. Editors can wait for
 # that line, as .vscode/tasks.json does.
-debug: $(KERNEL)
+debug: $(KERNEL) $(BOOT_IMAGE)
 	@echo "Starting QEMU paused, with a GDB server on localhost:$(DEBUG_PORT)."
 	@echo "Attach with: lldb $(KERNEL) -o 'gdb-remote localhost:$(DEBUG_PORT)'"
 	$(QEMU) $(QEMU_FLAGS) $(QEMU_RUN_FLAGS) -S \
 		-chardev socket,id=gdb,host=localhost,port=$(DEBUG_PORT),server=on,wait=on -gdb chardev:gdb \
-		-pidfile $(DEBUG_PIDFILE) -kernel $(KERNEL)
+		-pidfile $(DEBUG_PIDFILE) -kernel $(BOOT_IMAGE)
 
 # Only kills the process in the pidfile if it's still a QEMU, in case the
 # file is stale and its number now belongs to something else.
@@ -178,4 +202,4 @@ clean:
 help:
 	@echo "make [all|run|test|debug|debug-stop|version|clean] [ARCH=$(SUPPORTED_ARCHS)] [SUITES=$(SUITES)]"
 
--include $(C_OBJECTS:.o=.d) $(ASM_OBJECTS:.o=.d)
+-include $(C_OBJECTS:.o=.d) $(ASM_OBJECTS:.o=.d) $(TESTING_ASM_OBJECTS:.o=.d)

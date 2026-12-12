@@ -8,10 +8,10 @@ it doesn't do yet. For setup and commands, see
 
 | Path | Holds |
 | --- | --- |
-| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic` |
+| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, and the device tree reader |
 | `Kernel/Arch/<arch>/` | One architecture: `Boot.S`, `linker.ld`, `arch.mk`, `Platform.swift`, `Exceptions.swift` |
 | `Kernel/Main/` | `kmain` for the real kernel |
-| `Kernel/Testing/` | The test harness, with `kmain` for test kernels |
+| `Kernel/Testing/` | The test harness, with `kmain` for test kernels, and fixtures such as QEMU's device tree |
 | `Kernel/Tests/<Suite>/` | One test suite each |
 | `Kernel/Runtime/` | `memset`, `memcpy`, `memmove`, and `memcmp`, which compiled code calls |
 | `Kernel/Bridge.h` | Everything C and assembly give to Swift |
@@ -48,24 +48,53 @@ Some flags matter more than they look:
 
 ## Boot on aarch64
 
-QEMU's `virt` machine loads the ELF at its link address, `0x40080000`, and
-starts `_start` in `Boot.S` at EL1 with the MMU and caches off. RAM starts
-at `0x40000000`; the kernel starts 512 KiB in, at the offset Linux uses.
-QEMU doesn't put a device tree in RAM for an ELF kernel, so the kernel has
-none to read.
+QEMU boots the kernel as a Linux arm64 `Image`, the boot protocol in
+Linux's `Documentation/arch/arm64/booting.rst`. The Makefile copies
+`osmium.elf` to a flat `osmium.bin` with `llvm-objcopy`, and the first 64
+bytes of `Boot.S` are the Image header: a branch over the header, the load
+offset (512 KiB), the size including `.bss` and the stacks, and the magic
+`ARM\x64`. An ELF kernel gets no device tree from QEMU, which is why the
+kernel boots this way.
 
-1. Cores other than the first (by `MPIDR_EL1.Aff0`) wait in `wfe` for good.
+QEMU loads the Image at the start of RAM, `0x40000000`, plus the load
+offset, which is the kernel's link address, `0x40080000`. It writes its
+device tree further up, at the start of RAM plus half the RAM or 128 MiB,
+whichever is less (`0x44000000` with `-m 128M`). A four-instruction loader
+at `0x40000000` puts the device tree's address in `x0`, zeroes `x1` to
+`x3`, and jumps to the kernel at EL1 with the MMU and caches off.
+
+1. `Boot.S` keeps `x0` for `kmain`.
+2. Cores other than the first (by `MPIDR_EL1.Aff0`) wait in `wfe` for good.
    On `virt`, they start powered off anyway.
-2. FP and SIMD are allowed at EL1 (`CPACR_EL1.FPEN`), since both compilers
+3. The kernel isn't position independent, so it compares where it's running
+   (`adr`) with its link address. If they differ, it writes a panic message
+   to the UART from assembly and stops.
+4. FP and SIMD are allowed at EL1 (`CPACR_EL1.FPEN`), since both compilers
    use SIMD registers for copies.
-3. The stack pointer is set, `VBAR_EL1` points at the exception vectors,
+5. The stack pointer is set, `VBAR_EL1` points at the exception vectors,
    and `.bss` is zeroed.
-4. `kmain` runs. `Platform.checkBootState()` panics unless the CPU is at
-   EL1, which it isn't if QEMU emulates EL2 (`virtualization=on`).
+6. `kmain` runs with the device tree's address. It prints the banner, then
+   `Platform.start(bootArgument:)` panics unless the CPU is at EL1, which
+   it isn't if QEMU emulates EL2 (`virtualization=on`), and reads the
+   device tree.
 
-Output goes to the PL011 UART at `0x09000000`. Power-off is the PSCI
-`SYSTEM_OFF` call through `hvc`, which is how `virt` takes PSCI calls when
-it doesn't emulate EL2 or EL3.
+The device tree reader in `Kernel/Core/DeviceTree.swift` checks the header,
+accepts format version 17, and checks every offset and length before
+reading it. From the tree it takes:
+
+- **Memory**: every range in the `reg` of each `memory` node under the root,
+  in the tree's order. With NUMA, QEMU gives one node per NUMA node.
+- **The console**: the node `/chosen`'s `stdout-path` names, which must be
+  a full path to a child of the root and compatible with `arm,pl011`.
+  Output moves to that UART's address once it's read. Until then, it uses
+  `0x09000000`, where `virt` puts it, so an earlier panic is still seen.
+
+Anything it can't read, or can't read safely, such as an alias in
+`stdout-path` or a newer incompatible format, stops the kernel with
+`KERNEL PANIC: Can't read the device tree.` and a line saying why.
+
+Power-off is the PSCI `SYSTEM_OFF` call through `hvc`, which is how `virt`
+takes PSCI calls when it doesn't emulate EL2 or EL3.
 
 ## Boot on x86_64
 
@@ -74,14 +103,16 @@ point from a Xen ELF note and jumps there in 32-bit protected mode, with
 paging off and no stack. SeaBIOS runs first; with `-display none`, as
 `make run` uses, it writes nothing to the serial port.
 
-1. `_start` checks with CPUID that the CPU has long mode. If not, it writes
+1. `_start` keeps `ebx`, which holds the address of PVH's `start_info`
+   structure, and checks with CPUID that the CPU has long mode. If not, it writes
    a panic message to COM1 from assembly and halts, since Swift can't run.
 2. `.bss` is zeroed, and the first 1 GiB is mapped one to one with 2 MiB
    pages: one PML4 entry, one PDPT entry, and 512 page directory entries.
 3. `CR4` turns on PAE and SSE, `CR3` gets the page tables, `EFER.LME`
    allows long mode, and `CR0.PG` turns on paging, which enters it.
 4. A 64-bit GDT is loaded, and a far jump starts 64-bit code.
-5. The IDT's 32 exception entries are filled in, and `kmain` runs.
+5. The IDT's 32 exception entries are filled in, and `kmain` runs with
+   `start_info`'s address, which it doesn't read yet.
 
 Output goes to COM1 (port `0x3F8`). Power-off writes ACPI sleep state S5 to
 the PM1a control register at port `0x604`. That address and value are what
@@ -94,10 +125,11 @@ halts while it waits.
 | | aarch64 | x86_64 |
 | --- | --- | --- |
 | Kernel loads at | `0x40080000` | `0x100000` (1 MiB) |
+| Boot loader's data | Device tree at `0x44000000` with 128 MiB of RAM | `start_info`, wherever QEMU puts it |
 | Stack | 64 KiB, after `.bss` | 64 KiB, after `.bss` |
 | Exception stack | 16 KiB, after the stack | 16 KiB, after the stack |
 | Page tables | None; the MMU is off | 12 KiB in `.bss`, mapping 1 GiB |
-| Image size, with stacks | 87 KiB | 97 KiB |
+| Image size, with stacks | 97 KiB | 97 KiB |
 
 ## Exceptions and panics
 
@@ -127,9 +159,16 @@ stops QEMU instead of halting.
   stack overflow goes unnoticed.
 - **No interrupts, timers, or second core.** Interrupts stay masked, and
   only the first core runs.
-- **QEMU only.** The UART addresses, the power-off method, and the memory
-  layout are QEMU's `virt` and `q35` machines. Nothing has run on real
-  hardware, and there's no device tree or ACPI parsing.
+- **QEMU only.** The power-off methods, x86_64's COM1, and the load
+  addresses are QEMU's `virt` and `q35` machines. Nothing has run on real
+  hardware, and there's no ACPI parsing.
+- **x86_64 doesn't know its memory.** It doesn't read the memory map in
+  PVH's `start_info` yet, so it prints none.
+- **The device tree reader reads little.** It takes the memory and the
+  console, and ignores reserved memory (the header's reservation block and
+  `/reserved-memory`). Nothing uses the memory map yet, so nothing can hand
+  out memory the firmware or the device tree itself is using. The console
+  must be a PL011 that's a child of the root, named by a full path.
 - **x86_64 stack faults.** The CPU pushes an exception frame on the current
   stack before the handler moves to the exception stack. If that stack is
   unusable, the result is a triple fault, which QEMU ends without a message,

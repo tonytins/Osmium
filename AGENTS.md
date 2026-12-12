@@ -6,13 +6,14 @@ Osmium is a hobby operating system by Tony Bark, written in Embedded Swift,
 running on bare metal for `aarch64` and `x86_64` under QEMU.
 
 - `Kernel/Core/` holds portable Swift that every kernel shares: the console,
-  number formatting, and `panic`.
+  number formatting, `panic`, the memory map, and the device tree reader.
 - `Kernel/Arch/<arch>/` holds one architecture: `Boot.S`, `linker.ld`,
   `arch.mk`, `Platform.swift`, and `Exceptions.swift`. What each folder must
   provide is in [Kernel/Arch/README.md](Kernel/Arch/README.md). `ARCH` picks
   the folder at build time; there's no protocol and no runtime dispatch.
 - `Kernel/Main/` holds `kmain` for the real kernel.
-- `Kernel/Testing/` is the test harness, with its own `kmain`, and
+- `Kernel/Testing/` is the test harness, with its own `kmain` and
+  fixtures (`Fixtures.S`, `Fixtures/`), and
   `Kernel/Tests/<Suite>/` holds one suite per folder. Each suite builds into
   its own test kernel.
 - `Kernel/Runtime/` holds the C library functions compiled code calls, and
@@ -94,8 +95,10 @@ features.
   state, call `panic` with a message that says what went wrong. Never halt or
   loop silently where a message could be written.
 - **Check what the boot assumes.** Each architecture checks the CPU state it
-  depends on (`Platform.checkBootState()`, or `Boot.S` where Swift can't run
-  yet) and reports what's wrong.
+  depends on (`Platform.start(bootArgument:)`, or `Boot.S` where Swift can't
+  run yet) and reports what's wrong. The same goes for what the boot loader
+  passes: check every offset and length before reading it, as the device
+  tree reader does.
 - **Keep the panic path safe.** Code that runs during a panic or an exception
   must not fault: check an address is inside the kernel image before reading
   it, as `isSwiftTrap` does. A panic during a panic halts without writing.
