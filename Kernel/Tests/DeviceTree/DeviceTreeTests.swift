@@ -7,9 +7,9 @@ enum Suite {
         #if arch(arm64)
         run.test("the boot's device tree gives QEMU's memory") { context in
             // arch.mk boots QEMU with -m 128M.
-            context.expect(context.memory.count == 1, "one memory range")
+            context.expect(context.memory.ram.count == 1, "one memory range")
             context.expect(
-                context.memory[0] == MemoryRange(start: 0x4000_0000, size: 128 * 1024 * 1024),
+                context.memory.ram[0] == MemoryRange(start: 0x4000_0000, size: 128 * 1024 * 1024),
                 "128 MiB at the start of RAM",
             )
         }
@@ -152,6 +152,59 @@ enum Suite {
             context.expect((try? DeviceTree(tree).console().address) == 0x0900_0000, "the path without its options")
         }
 
+        run.test("reserves QEMU's device tree itself") { context in
+            let reserved = try? DeviceTree(fixture()).reservations()
+            guard reserved?.count == 1 else {
+                context.expect(false, "only the blob: QEMU reserves nothing else")
+                return
+            }
+            context.expect(
+                reserved?[0].range == MemoryRange(start: fixture_virt_dtb_address(), size: UInt(fixture_virt_dtb_size())),
+                "the blob's address and size",
+            )
+        }
+        run.test("reads every kind of reservation") { context in
+            guard let reserved = try? DeviceTree(fixture(.reserved)).reservations() else {
+                context.expect(false, "the fixture reads")
+                return
+            }
+            guard reserved.count == 3 else {
+                context.expect(false, "the blob, /memreserve/, and one /reserved-memory child")
+                return
+            }
+            context.expect(reserved[1].range == MemoryRange(start: 0x4700_0000, size: 0x1_0000), "/memreserve/")
+            context.expect(reserved[2].range == MemoryRange(start: 0x47F0_0000, size: 0x10_0000), "firmware@47f00000")
+        }
+        run.test("refuses a broken reservation block") { context in
+            // off_mem_rsvmap, at offset 16.
+            let misaligned = changedFixture { put32($0, at: 16, 0x2C) }
+            context.expect(error(reservationsOf: misaligned) == .malformed, "not 8-byte aligned")
+            let unterminated = changedFixture { bytes in
+                put32(bytes, at: 16, UInt32(fixture().count - 8) & ~7)
+            }
+            context.expect(error(reservationsOf: unterminated) == .malformed, "runs past the end")
+            let past = changedFixture { put32($0, at: 16, UInt32(fixture().count + 8)) }
+            context.expect(error(reading: past) == .malformed, "starts past the end")
+        }
+        run.test("refuses a reservation past the address space") { context in
+            let tree = changedFixture(.reserved) { bytes in
+                // The block's first entry: the /memreserve/ line.
+                let block = Int(read32(fixture(.reserved), at: 16))
+                put64(bytes, at: block, UInt64(UInt.max) - 0xFFF)
+            }
+            context.expect(error(reservationsOf: tree) == .rangeOverflows, "start plus size overflows")
+        }
+        run.test("refuses /reserved-memory with translated addresses") { context in
+            // Give #size-cells the name of ranges, making a ranges with a
+            // value, without moving anything in the blob.
+            let tree = changedFixture(.reserved) { bytes in
+                let ranges = valueOffset(in: .reserved, node: "reserved-memory", property: "ranges")!
+                let sizeCells = valueOffset(in: .reserved, node: "reserved-memory", property: "#size-cells")!
+                put32(bytes, at: sizeCells - 4, read32(fixture(.reserved), at: ranges - 4))
+            }
+            context.expect(error(reservationsOf: tree) == .unsupportedReservedMemory, "non-empty ranges")
+        }
+
         run.test("a memory map holds 16 ranges") { context in
             var map = MemoryMap()
             var accepted = 0
@@ -179,6 +232,15 @@ enum Suite {
         }
     }
 
+    private static func error(reservationsOf bytes: UnsafeRawBufferPointer) -> DeviceTreeError? {
+        do throws(DeviceTreeError) {
+            _ = try DeviceTree(bytes).reservations()
+            return nil
+        } catch {
+            return error
+        }
+    }
+
     private static func error(atAddress address: UInt) -> DeviceTreeError? {
         do throws(DeviceTreeError) {
             _ = try DeviceTree(address: address)
@@ -190,17 +252,34 @@ enum Suite {
 
     // MARK: - The fixture
 
-    private static func fixture() -> UnsafeRawBufferPointer {
-        UnsafeRawBufferPointer(start: UnsafeRawPointer(bitPattern: fixture_virt_dtb_address()), count: fixture_virt_dtb_size())
+    /// The device tree fixtures, from Kernel/Testing/Fixtures.
+    private enum Fixture {
+        /// QEMU's virt device tree.
+        case virt
+        /// reserved.dts: every kind of reservation.
+        case reserved
+    }
+
+    private static func fixture(_ which: Fixture = .virt) -> UnsafeRawBufferPointer {
+        switch which {
+        case .virt:
+            UnsafeRawBufferPointer(start: UnsafeRawPointer(bitPattern: fixture_virt_dtb_address()), count: fixture_virt_dtb_size())
+        case .reserved:
+            UnsafeRawBufferPointer(
+                start: UnsafeRawPointer(bitPattern: fixture_reserved_dtb_address()),
+                count: fixture_reserved_dtb_size(),
+            )
+        }
     }
 
     /// Copies the fixture into the scratch buffer, lets `change` edit the
     /// copy, and returns it without its last `dropping` bytes.
     private static func changedFixture(
+        _ which: Fixture = .virt,
         dropping: Int = 0,
         _ change: (UnsafeMutableRawBufferPointer) -> Void = { _ in },
     ) -> UnsafeRawBufferPointer {
-        let source = fixture()
+        let source = fixture(which)
         precondition(source.count <= fixture_scratch_size(), "the scratch buffer is too small for the fixture")
         let copy = UnsafeMutableRawBufferPointer(
             start: UnsafeMutableRawPointer(bitPattern: fixture_scratch_address()),
@@ -225,20 +304,22 @@ enum Suite {
 
     // Header fields, from the Devicetree Specification v0.4, section 5.2.
 
-    private static func structureStart() -> Int { Int(read32(fixture(), at: 8)) }
-    private static func structureEnd() -> Int { structureStart() + Int(read32(fixture(), at: 36)) }
+    private static func structureStart(_ which: Fixture = .virt) -> Int { Int(read32(fixture(which), at: 8)) }
+    private static func structureEnd(_ which: Fixture = .virt) -> Int {
+        structureStart(which) + Int(read32(fixture(which), at: 36))
+    }
 
     /// Where the value of `property` is in the fixture, in `node`, a child
     /// of the root, or the root itself when `node` is empty. A small walk of
     /// its own, so the tests don't trust the reader to find what they
     /// break.
-    private static func valueOffset(node: StaticString, property: StaticString) -> Int? {
-        let bytes = fixture()
+    private static func valueOffset(in which: Fixture = .virt, node: StaticString, property: StaticString) -> Int? {
+        let bytes = fixture(which)
         let strings = Int(read32(bytes, at: 12))
-        var offset = structureStart()
+        var offset = structureStart(which)
         var depth = -1
         var inNode = false
-        while offset < structureEnd() {
+        while offset < structureEnd(which) {
             let token = read32(bytes, at: offset)
             offset += 4
             switch token {

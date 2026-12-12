@@ -16,7 +16,7 @@ enum Suite {
             // arch.mk boots QEMU with -m 128M. The firmware keeps some of it,
             // and how much depends on QEMU's version, so check the kernel is
             // in RAM and the total is close to 128 MiB.
-            let memory = context.memory
+            let memory = context.memory.ram
             var holdsKernel = false
             for index in 0..<memory.count
             where memory[index].start <= kernel_image_start() && kernel_image_end() <= memory[index].end {
@@ -29,10 +29,17 @@ enum Suite {
         #endif
 
         run.test("reads the RAM in QEMU's memory map") { context in
-            let memory = try? StartInfo.memory(at: fixture_pvh_start_info_address(), readable: fixtureRange())
+            let memory = try? StartInfo.memory(at: fixture_pvh_start_info_address(), readable: fixtureRange()).ram
             context.expect(memory?.count == 2, "two RAM ranges of nine entries")
             context.expect(memory?[0] == MemoryRange(start: 0, size: 0x9_FC00), "below the EBDA")
             context.expect(memory?[1] == MemoryRange(start: 0x10_0000, size: 0x7ED_F000), "from 1 MiB up")
+        }
+        run.test("reserves start_info and its memory map") { context in
+            let address = fixture_pvh_start_info_address()
+            let reserved = try? StartInfo.memory(at: address, readable: fixtureRange()).reserved
+            context.expect(reserved?.count == 2, "two reservations")
+            context.expect(reserved?[0].range == MemoryRange(start: address, size: 56), "start_info")
+            context.expect(reserved?[1].range == MemoryRange(start: address + 56, size: 9 * 24), "the memory map")
         }
         run.test("reads a newer version") { context in
             // Versions after 1 only add fields at the end.
@@ -41,7 +48,7 @@ enum Suite {
         }
         run.test("leaves out RAM of size zero") { context in
             let copy = changedStartInfo { _, table in put64(table, at: 8, 0) }
-            let memory = try? StartInfo.memory(at: copy.address, readable: copy.readable)
+            let memory = try? StartInfo.memory(at: copy.address, readable: copy.readable).ram
             context.expect(memory?.count == 1, "only the range from 1 MiB")
         }
         run.test("a range can end at the top of the address space") { context in
@@ -49,7 +56,7 @@ enum Suite {
                 put64(table, at: 0, UInt64(UInt.max) - 0x1000)
                 put64(table, at: 8, 0x1000)
             }
-            let memory = try? StartInfo.memory(at: copy.address, readable: copy.readable)
+            let memory = try? StartInfo.memory(at: copy.address, readable: copy.readable).ram
             context.expect(memory?[0].end == UInt.max, "end is UInt.max")
         }
 

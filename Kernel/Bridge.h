@@ -44,6 +44,16 @@ static inline size_t fixture_virt_dtb_size(void) {
     return (size_t)(fixture_virt_dtb_end - fixture_virt_dtb);
 }
 
+static inline uintptr_t fixture_reserved_dtb_address(void) {
+    extern char fixture_reserved_dtb[];
+    return (uintptr_t)fixture_reserved_dtb;
+}
+
+static inline size_t fixture_reserved_dtb_size(void) {
+    extern char fixture_reserved_dtb[], fixture_reserved_dtb_end[];
+    return (size_t)(fixture_reserved_dtb_end - fixture_reserved_dtb);
+}
+
 static inline uintptr_t fixture_pvh_start_info_address(void) {
     extern char fixture_pvh_start_info[];
     return (uintptr_t)fixture_pvh_start_info;

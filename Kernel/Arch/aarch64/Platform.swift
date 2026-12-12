@@ -9,10 +9,13 @@ enum Platform {
     /// panic before then can still be reported.
     nonisolated(unsafe) private static var uartAddress: UInt = 0x0900_0000
 
+    /// The MMU is off, so every physical address is reachable as it is.
+    static let mappedMemory: Range<UInt> = 0..<UInt.max
+
     /// Checks the kernel runs at EL1, which it assumes throughout, then
-    /// reads the memory and the console's UART from the device tree whose
-    /// address QEMU passed in x0.
-    static func start(bootArgument: UInt) -> MemoryMap {
+    /// reads the memory, what's reserved, and the console's UART from the
+    /// device tree whose address QEMU passed in x0.
+    static func start(bootArgument: UInt) -> BootMemory {
         guard arch_current_el() == 1 else {
             panic("Osmium must start at EL1. Boot QEMU without virtualization=on or secure=on.")
         }

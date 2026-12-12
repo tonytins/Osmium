@@ -24,19 +24,37 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write(decimal: (end - start + 1023) / 1024)
     Console.write(" KiB)\n")
 
-    for index in 0..<memory.count {
-        let range = memory[index]
-        Console.write("Memory ")
-        Console.write(hex: range.start)
-        Console.write(" to ")
-        Console.write(hex: range.end)
-        Console.write(" (")
-        writeSize(range.size)
-        Console.write(")\n")
+    for index in 0..<memory.ram.count {
+        writeRange("Memory ", memory.ram[index])
+        Console.write("\n")
+    }
+    for index in 0..<memory.reserved.count {
+        let reservation = memory.reserved[index]
+        writeRange("Reserved ", reservation.range)
+        Console.write(": ")
+        Console.write(reservation.reason)
+        Console.write("\n")
+    }
+
+    let usable = findUsableMemory(memory)
+    for index in 0..<usable.count {
+        writeRange("Usable ", usable[index])
+        Console.write("\n")
     }
 
     Console.write("Nothing left to do. Powering off.\n")
     Platform.powerOff()
+}
+
+/// Writes "<label><start> to <end> (<size>)".
+private func writeRange(_ label: StaticString, _ range: MemoryRange) {
+    Console.write(label)
+    Console.write(hex: range.start)
+    Console.write(" to ")
+    Console.write(hex: range.end)
+    Console.write(" (")
+    writeSize(range.size)
+    Console.write(")")
 }
 
 /// Writes a size in MiB when it's a whole number of them, and in KiB

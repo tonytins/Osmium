@@ -1,0 +1,48 @@
+// A small device tree with every kind of reservation the kernel reads, for
+// the DeviceTree suite. Compiled into reserved.dtb with:
+//
+//     dtc -I dts -O dtb reserved.dts -o reserved.dtb
+//
+// The memory, UART, and stdout-path are QEMU virt's, so the rest of the
+// reader works on it as on virt.dtb.
+/dts-v1/;
+
+/memreserve/ 0x47000000 0x10000;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "linux,dummy-virt";
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x8000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		firmware@47f00000 {
+			reg = <0x0 0x47f00000 0x0 0x100000>;
+			no-map;
+		};
+
+		// Only a size: the operating system would choose its place, so
+		// it isn't reserved anywhere yet.
+		pool {
+			size = <0x0 0x400000>;
+			reusable;
+		};
+	};
+
+	pl011@9000000 {
+		compatible = "arm,pl011", "arm,primecell";
+		reg = <0x0 0x9000000 0x0 0x1000>;
+	};
+
+	chosen {
+		stdout-path = "/pl011@9000000";
+	};
+};

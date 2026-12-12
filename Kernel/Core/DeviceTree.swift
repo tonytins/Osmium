@@ -31,6 +31,7 @@ struct DeviceTree {
     private let blob: UnsafeRawBufferPointer
     private let structure: Range<Int>
     private let strings: Range<Int>
+    private let reservationBlock: Int
 
     /// Reads the device tree at `address`, where a boot loader put it.
     init(address: UInt) throws(DeviceTreeError) {
@@ -77,6 +78,7 @@ struct DeviceTree {
 
         let structureOffset = Int(Self.read32(blob, at: 8))
         let stringsOffset = Int(Self.read32(blob, at: 12))
+        let reservationOffset = Int(Self.read32(blob, at: 16))
         let stringsSize = Int(Self.read32(blob, at: 32))
         let structureSize = Int(Self.read32(blob, at: 36))
         guard structureOffset % 4 == 0,
@@ -84,7 +86,10 @@ struct DeviceTree {
             structureOffset >= Self.headerSize,
             structureOffset + structureSize <= totalSize,
             stringsOffset >= Self.headerSize,
-            stringsOffset + stringsSize <= totalSize
+            stringsOffset + stringsSize <= totalSize,
+            reservationOffset % 8 == 0,
+            reservationOffset >= Self.headerSize,
+            reservationOffset < totalSize
         else {
             throw .malformed
         }
@@ -92,6 +97,88 @@ struct DeviceTree {
         self.blob = UnsafeRawBufferPointer(rebasing: blob[0..<totalSize])
         structure = structureOffset..<(structureOffset + structureSize)
         strings = stringsOffset..<(stringsOffset + stringsSize)
+        reservationBlock = reservationOffset
+    }
+
+    /// The memory the device tree says is in use: the blob itself, each
+    /// entry in the memory reservation block (section 5.3), and the `reg`
+    /// of each child of `/reserved-memory` (section 3.5.4). Children with
+    /// only a `size` ask the operating system to choose a place for them;
+    /// they have no place yet, so they're left out.
+    func reservations() throws(DeviceTreeError) -> ReservationList {
+        var list = ReservationList()
+        if let start = blob.baseAddress {
+            let address = UInt(bitPattern: start)
+            guard address <= UInt.max - UInt(blob.count),
+                list.append(MemoryRange(start: address, size: UInt(blob.count)), "device tree")
+            else {
+                throw .rangeOverflows
+            }
+        }
+
+        // Each entry is a big-endian 64-bit address and size, ending with
+        // an entry of two zeros.
+        var offset = reservationBlock
+        while true {
+            guard offset <= blob.count - 16 else {
+                throw .malformed
+            }
+            let address = Self.readCells(blob, at: offset, count: 2)
+            let size = Self.readCells(blob, at: offset + 8, count: 2)
+            offset += 16
+            if address == 0 && size == 0 {
+                break
+            }
+            try Self.reserve(address, size, "device tree /memreserve/", in: &list)
+        }
+
+        var inReservedMemory = false
+        var cells = Cells()
+        var reg: UnsafeRawBufferPointer?
+        try walk { (event: Event, depth: Int) throws(DeviceTreeError) in
+            switch event {
+            case .beginNode(let name) where depth == 1:
+                inReservedMemory = equals(name, "reserved-memory")
+            case .property(let name, let value) where depth == 1 && inReservedMemory:
+                try cells.read(name, value)
+                // An empty ranges means the children's addresses are the
+                // CPU's; anything else would need translating.
+                if equals(name, "ranges"), value.count != 0 {
+                    throw .unsupportedReservedMemory
+                }
+            case .endNode where depth == 1:
+                inReservedMemory = false
+            case .beginNode where depth == 2 && inReservedMemory:
+                reg = nil
+            case .property(let name, let value) where depth == 2 && inReservedMemory:
+                if equals(name, "reg") {
+                    reg = value
+                }
+            case .endNode where depth == 2 && inReservedMemory:
+                if let reg {
+                    try Self.forEachRange(in: reg, cells) { (range: MemoryRange) throws(DeviceTreeError) in
+                        try Self.reserve(UInt64(range.start), UInt64(range.size), "device tree /reserved-memory", in: &list)
+                    }
+                }
+            default:
+                break
+            }
+        }
+        return list
+    }
+
+    private static func reserve(
+        _ address: UInt64,
+        _ size: UInt64,
+        _ reason: StaticString,
+        in list: inout ReservationList,
+    ) throws(DeviceTreeError) {
+        guard address <= UInt64(UInt.max) - size else {
+            throw .rangeOverflows
+        }
+        guard list.append(MemoryRange(start: UInt(address), size: UInt(size)), reason) else {
+            throw .tooManyReservations
+        }
     }
 
     /// The usable RAM: every range in the `reg` of each `memory` node under
@@ -422,6 +509,8 @@ enum DeviceTreeError: Error, Equatable {
     case consoleNotFound
     case consoleHasNoAddress
     case consoleNotCompatible
+    case unsupportedReservedMemory
+    case tooManyReservations
 
     var message: StaticString {
         switch self {
@@ -442,20 +531,22 @@ enum DeviceTreeError: Error, Equatable {
         case .consoleNotFound: "No node matches /chosen's stdout-path."
         case .consoleHasNoAddress: "The stdout-path node has no reg property."
         case .consoleNotCompatible: "The stdout-path device isn't one Osmium has a driver for."
+        case .unsupportedReservedMemory: "/reserved-memory has a non-empty ranges, which Osmium doesn't translate."
+        case .tooManyReservations: "It reserves more than 16 ranges, counting itself."
         }
     }
 }
 
 /// What a device tree says the machine has.
 struct MachineDescription {
-    let memory: MemoryMap
+    let memory: BootMemory
     /// The console's register address.
     let consoleAddress: UInt
 }
 
-/// Reads the memory and the console from the device tree at `address`, and
-/// panics, saying why, if it can't. `console` is the `compatible` string of
-/// the only UART the caller can drive.
+/// Reads the memory, what's reserved, and the console from the device tree
+/// at `address`, and panics, saying why, if it can't. `console` is the
+/// `compatible` string of the only UART the caller can drive.
 func describeMachine(deviceTreeAt address: UInt, console compatible: StaticString) -> MachineDescription {
     do throws(DeviceTreeError) {
         let tree = try DeviceTree(address: address)
@@ -463,7 +554,8 @@ func describeMachine(deviceTreeAt address: UInt, console compatible: StaticStrin
         guard console.isCompatible(with: compatible) else {
             throw .consoleNotCompatible
         }
-        return MachineDescription(memory: try tree.memory(), consoleAddress: console.address)
+        let memory = BootMemory(ram: try tree.memory(), reserved: try tree.reservations())
+        return MachineDescription(memory: memory, consoleAddress: console.address)
     } catch {
         panic("Can't read the device tree.") {
             Console.write("  ")

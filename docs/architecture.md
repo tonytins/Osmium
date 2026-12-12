@@ -84,6 +84,11 @@ reading it. From the tree it takes:
 
 - **Memory**: every range in the `reg` of each `memory` node under the root,
   in the tree's order. With NUMA, QEMU gives one node per NUMA node.
+- **Reservations**: the blob itself, each entry in the header's memory
+  reservation block, and the `reg` of each child of `/reserved-memory`.
+  A child with only a `size` asks the operating system to place it, so it
+  isn't reserved anywhere yet and is left out. QEMU reserves nothing, so
+  only the blob, 1 MiB at `0x44000000`, is reserved there.
 - **The console**: the node `/chosen`'s `stdout-path` names, which must be
   a full path to a child of the root and compatible with `arm,pl011`.
   Output moves to that UART's address once it's read. Until then, it uses
@@ -120,11 +125,19 @@ memory, at `0x1580` and `0x15c8` with QEMU 11.1. The reader in
 `Kernel/Core/StartInfo.swift` checks the magic number, needs version 1 or
 newer for the memory map, and checks that `start_info` and the whole map lie
 in the first 1 GiB, the only memory mapped, before reading either. It keeps
-the entries of type 1, usable RAM, in the order given:
+the entries of type 1, usable RAM, in the order given, and reserves
+`start_info` and the map themselves, since they sit in that RAM. The
+platform also reserves the first 1 MiB: the PC keeps its real-mode
+interrupt table, BIOS data, and EBDA there, which the map doesn't always
+mark, and keeping page 0 unused means a null pointer is never valid memory.
 
 ```
 Memory 0x0000000000000000 to 0x000000000009fc00 (639 KiB)
 Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)
+Reserved 0x0000000000001580 to 0x00000000000015b8 (1 KiB): PVH start_info
+Reserved 0x00000000000015c8 to 0x00000000000016a0 (1 KiB): PVH memory map
+Reserved 0x0000000000000000 to 0x0000000000100000 (1 MiB): first 1 MiB, for the BIOS
+Usable 0x000000000011b000 to 0x0000000007fdf000 (129808 KiB)
 ```
 
 With more than about 2 GiB, `q35` puts the rest above 4 GiB, as a third
@@ -139,6 +152,34 @@ halts while it waits.
 
 ## Memory layout
 
+`Platform.start(bootArgument:)` returns a `BootMemory`: the RAM the boot
+loader reported, and the reservations within it. `findUsableMemory` in
+`Kernel/Core/MemoryMap.swift` works out what's left:
+
+1. Each RAM range is cut to `Platform.mappedMemory`, the memory the kernel
+   can reach: the first 1 GiB on x86_64, which is all Boot.S maps, and all
+   of it on aarch64, where the MMU is off. With 4 GiB on x86_64, only the
+   part below 1 GiB is usable.
+2. It shrinks to whole 4 KiB pages.
+3. The kernel image and every reservation are taken out, each grown to
+   whole pages.
+
+The kernel prints all three at boot. On aarch64 with 128 MiB:
+
+```
+Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
+Reserved 0x0000000044000000 to 0x0000000044100000 (1 MiB): device tree
+Usable 0x0000000040000000 to 0x0000000040080000 (512 KiB)
+Usable 0x000000004009a000 to 0x0000000044000000 (64920 KiB)
+Usable 0x0000000044100000 to 0x0000000048000000 (63 MiB)
+```
+
+The first 512 KiB holds the four instructions QEMU used to jump to the
+kernel, which nothing needs once the kernel runs. If the usable memory
+splits into more than 16 ranges, the boot stops with
+`KERNEL PANIC: The usable memory splits into more than 16 ranges.` rather
+than losing some of it.
+
 | | aarch64 | x86_64 |
 | --- | --- | --- |
 | Kernel loads at | `0x40080000` | `0x100000` (1 MiB) |
@@ -146,7 +187,7 @@ halts while it waits.
 | Stack | 64 KiB, after `.bss` | 64 KiB, after `.bss` |
 | Exception stack | 16 KiB, after the stack | 16 KiB, after the stack |
 | Page tables | None; the MMU is off | 12 KiB in `.bss`, mapping 1 GiB |
-| Image size, with stacks | 97 KiB | 101 KiB |
+| Image size, with stacks | 101 KiB | 105 KiB |
 
 ## Exceptions and panics
 
@@ -179,14 +220,12 @@ stops QEMU instead of halting.
 - **QEMU only.** The power-off methods, x86_64's COM1, and the load
   addresses are QEMU's `virt` and `q35` machines. Nothing has run on real
   hardware, and there's no ACPI parsing.
-- **The memory map is RAM only.** Both readers keep usable RAM and drop
-  the rest: reserved entries in PVH's map, and the device tree's
-  reservation block and `/reserved-memory`. The RAM they report still holds
-  the kernel, the device tree, and `start_info` with its map. Nothing hands
-  out memory yet, so nothing uses those by mistake.
-- **The device tree reader reads little.** It takes the memory and the
-  console. The console must be a PL011 that's a child of the root, named by
-  a full path.
+- **Nothing hands out memory yet.** The kernel knows which pages are
+  usable, but has no allocator for them.
+- **The device tree reader reads little.** It takes the memory, the
+  reservations, and the console. The console must be a PL011 that's a child
+  of the root, named by a full path, and `/reserved-memory` can't use
+  `ranges` to translate addresses.
 - **x86_64 stack faults.** The CPU pushes an exception frame on the current
   stack before the handler moves to the exception stack. If that stack is
   unusable, the result is a triple fault, which QEMU ends without a message,

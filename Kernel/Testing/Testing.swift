@@ -32,8 +32,8 @@ func kmain(_ bootArgument: UInt) -> Never {
 struct TestRun {
     private(set) var passed: UInt = 0
     private(set) var failed: UInt = 0
-    /// The memory map `Platform.start` returned, for tests to check.
-    let memory: MemoryMap
+    /// The memory `Platform.start` returned, for tests to check.
+    let memory: BootMemory
 
     /// Runs `body` as one test. Its name can't contain a colon, which ends
     /// the name in a `TEST FAIL` line.
@@ -69,12 +69,12 @@ struct TestRun {
 
 /// Collects a test's failures. Only the first one is reported.
 struct TestContext {
-    /// The memory map `Platform.start` returned when the test kernel booted.
-    let memory: MemoryMap
+    /// The memory `Platform.start` returned when the test kernel booted.
+    let memory: BootMemory
     fileprivate var failure: StaticString?
     fileprivate var captured: TextCapture?
 
-    fileprivate init(memory: MemoryMap) {
+    fileprivate init(memory: BootMemory) {
         self.memory = memory
     }
 

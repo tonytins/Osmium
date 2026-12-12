@@ -27,10 +27,12 @@ enum StartInfo {
     static let ramType: UInt32 = 1
 
     /// The usable RAM in the memory map of the `hvm_start_info` at
-    /// `address`, in the order the boot loader gave it. Reserved, ACPI, and
-    /// other entry types are left out, as are ranges of size zero.
-    /// `readable` is the memory the kernel can read without faulting.
-    static func memory(at address: UInt, readable: Range<UInt>) throws(StartInfoError) -> MemoryMap {
+    /// `address`, in the order the boot loader gave it, with `start_info`
+    /// and the map reserved, since they sit in RAM. Reserved, ACPI, and
+    /// other entry types aren't RAM, so they're left out, as are ranges of
+    /// size zero. `readable` is the memory the kernel can read without
+    /// faulting.
+    static func memory(at address: UInt, readable: Range<UInt>) throws(StartInfoError) -> BootMemory {
         guard address != 0 else {
             throw .missing
         }
@@ -68,7 +70,11 @@ enum StartInfo {
         guard map.count > 0 else {
             throw .noRAM
         }
-        return map
+        // Both fit in readable, so neither runs past the address space.
+        var reserved = ReservationList()
+        _ = reserved.append(MemoryRange(start: address, size: size), "PVH start_info")
+        _ = reserved.append(MemoryRange(start: UInt(mapAddress), size: count * entrySize), "PVH memory map")
+        return BootMemory(ram: map, reserved: reserved)
     }
 
     /// `count` bytes at `address`, if they all lie in `readable`.
@@ -121,9 +127,9 @@ enum StartInfoError: Error, Equatable {
     }
 }
 
-/// Reads the RAM from PVH's start_info at `address`, and panics, saying
-/// why, if it can't.
-func readMemoryMap(startInfoAt address: UInt, readable: Range<UInt>) -> MemoryMap {
+/// Reads the RAM, and what start_info itself uses, from PVH's start_info at
+/// `address`, and panics, saying why, if it can't.
+func readMemoryMap(startInfoAt address: UInt, readable: Range<UInt>) -> BootMemory {
     do throws(StartInfoError) {
         return try StartInfo.memory(at: address, readable: readable)
     } catch {

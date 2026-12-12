@@ -5,15 +5,23 @@ enum Platform {
     static let machine: StaticString = "QEMU q35"
 
     /// Boot.S identity-maps the first 1 GiB, so that's all the kernel can
-    /// read without a page fault.
+    /// reach without a page fault.
     static let mappedMemory: Range<UInt> = 0..<0x4000_0000
 
     /// Reads the RAM from PVH's start_info, whose address QEMU passed in
     /// ebx. There's no CPU state left to check: Boot.S stops before Swift
     /// if the CPU has no long mode, and the kernel can't reach this point
     /// any other way.
-    static func start(bootArgument: UInt) -> MemoryMap {
-        readMemoryMap(startInfoAt: bootArgument, readable: mappedMemory)
+    ///
+    /// The first 1 MiB is reserved as well. The PC keeps the real-mode
+    /// interrupt table, the BIOS data area, and the EBDA there, which the
+    /// memory map doesn't always mark, and page 0 stays unused so a null
+    /// pointer is never valid memory.
+    static func start(bootArgument: UInt) -> BootMemory {
+        var memory = readMemoryMap(startInfoAt: bootArgument, readable: mappedMemory)
+        // start_info reserves two ranges of the list's 16, so there's room.
+        _ = memory.reserved.append(MemoryRange(start: 0, size: 0x10_0000), "first 1 MiB, for the BIOS")
+        return memory
     }
 
     /// Writes one byte to the COM1 serial port (I/O port 0x3F8), waiting
