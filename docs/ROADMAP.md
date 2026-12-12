@@ -1,0 +1,166 @@
+# Osmium roadmap
+
+> **Last updated:** 2026-12-12 · **Latest release:** 0.1, Sirius, complete, not yet tagged · **Next:** 0.2, Canopus, in development
+
+Where Osmium is going: the release in development, the ones after it, and
+ideas not yet given a release. How the kernel works today, and what it can't
+do yet, is in [architecture.md](./architecture.md#current-limits).
+
+## How Osmium releases
+
+Osmium is a hobby operating system, planned in releases.
+
+- **No schedule.** A release ships when its milestones land, not on a date.
+- **Versions** use feature bands: `0.2` is the release, each milestone in it
+  takes a band (`0.2.1xx`, `0.2.2xx`, ...), and the last two digits count
+  commits within the band. A build's version is the base in `GitVersion.txt`
+  at the repository root plus every commit since that file last changed,
+  worked out by the Makefile and printed by the kernel at boot.
+  `GitVersion.txt` moves to a milestone's band (`0.2.200`) when work on it
+  begins; a new release (`0.3.100`) waits for my word. Versioning arrives in
+  0.2.1xx, so 0.1 has no bands.
+- **Stages.** A release is *considered* (a theme and candidate features),
+  then *in development* (bands with checklists), then *released*: tagged
+  (`v0.2.104`), with notes in `docs/releases/`.
+- **Support.** Until 1.0, only the latest release is supported.
+- **1.0** is whenever I feel Osmium is ready. There's no gate for it.
+- **Names.** Each release has a code name, and the milestones in it plain
+  ones. Code names are the brightest stars, in order of how bright they look
+  from Earth, by their IAU names: Sirius, Canopus, Rigil Kentaurus, Arcturus,
+  Vega, Capella, Rigel, Procyon, and on down the list.
+
+Keep it current: tick a band's items as they land, move a release from one
+stage to the next, and add a line to the revision history.
+
+## Releases
+
+| Release | Code name | Stage | Holds |
+|---|---|---|---|
+| 0.1 | Sirius | complete, not yet tagged | The foundations: booting on aarch64 and x86_64 under QEMU, panics, kernel test suites, CI, debugging, and docs |
+| 0.2 | Canopus | in development | Memory and time: knowing the machine, versions, a heap, paging, interrupts, and timers |
+| 0.3 | Rigil Kentaurus | considered | Tasks and input |
+| 0.4 | Arcturus | considered | Graphics |
+| 0.5 | Vega | considered | The desktop |
+
+## 0.1, Sirius
+
+Named after the brightest star in the night sky, for the release everything
+else stands on. It proves that a kernel written in Embedded Swift can boot,
+report its failures, and be tested, on two architectures, with nothing
+copied from the projects that showed it could be done.
+
+- [x] A Makefile that drives the swift.org toolchain's `swiftc`, `clang`, and
+  `ld.lld`, with one folder per architecture chosen at build time.
+- [x] aarch64 on QEMU's `virt` machine: boot at EL1, the PL011 UART, and
+  power-off through PSCI.
+- [x] x86_64 on QEMU's `q35` machine: PVH boot, the switch to long mode,
+  COM1, and power-off through ACPI.
+- [x] Panics for every CPU exception, with Swift runtime traps named as
+  such, and the faulting address for `llvm-symbolizer`.
+- [x] Kernel test suites that boot as their own kernels, a serial protocol,
+  `osmium-test` to read it, and CI on both architectures.
+- [x] `make debug` for lldb and VS Code, and docs for development, testing,
+  and architecture.
+
+## 0.2, Canopus
+
+Named after the second brightest star, long used to steer spacecraft. 0.2
+gives the kernel what everything after it needs: knowing the machine it's
+on, memory it can hand out, and a sense of time. When it's done, the kernel
+can use classes, `Array`, and `String`, and the limits on memory and
+interrupts in [architecture.md](./architecture.md#current-limits) are gone.
+
+**0.2.1xx, knowing the machine**
+
+QEMU gives an ELF kernel on aarch64 no device tree, so today the kernel
+doesn't know how much memory it has. Linux's `Image` format gets one.
+
+- [ ] Versions: `GitVersion.txt`, the Makefile working out the version, and
+  the kernel printing it in its banner.
+- [ ] aarch64 boots as a Linux `Image`, so QEMU passes the device tree's
+  address in `x0`, and the kernel reads its memory and UART from it.
+- [ ] x86_64 reads the memory map from PVH's `start_info`.
+- [ ] The kernel prints its memory map at boot, with a suite for each
+  reader.
+
+**0.2.2xx, the heap**
+
+- [ ] A physical page allocator over the memory map, refusing the kernel's
+  own pages and anything firmware reserved.
+- [ ] `posix_memalign` and `free`, which Embedded Swift calls for classes,
+  `Array`, and `String`, on top of it.
+- [ ] Suites for the allocator, and for Swift's own types using the heap.
+
+**0.2.3xx, paging**
+
+- [ ] aarch64 turns its MMU and caches on, and drops `-mstrict-align`.
+- [ ] x86_64 maps memory beyond the first 1 GiB, including the APIC.
+- [ ] Guard pages under every stack, so an overflow faults rather than
+  writing over what's below it.
+- [ ] IST stacks on x86_64, so a fault with a bad stack pointer is reported
+  instead of ending in a triple fault.
+
+**0.2.4xx, interrupts and time**
+
+- [ ] aarch64: the GIC and the generic timer.
+- [ ] x86_64: the local APIC and its timer.
+- [ ] Uptime and `sleep`, with suites for both, and unexpected interrupts
+  reported as panics are today.
+
+## 0.3, Rigil Kentaurus
+
+Considered. Tasks and input: threads and a scheduler, keyboard input, and a
+shell on the serial port to drive the kernel by hand.
+
+## 0.4, Arcturus
+
+Considered. Graphics on QEMU: a framebuffer, drawing, and fonts.
+[Bevel OS](https://github.com/andrisgauracs/bevel-os) (MIT, C, on an
+ESP32-S3) is the reference for the parts that aren't tied to its hardware:
+
+- a compositor that tracks damaged rectangles and repaints only those;
+- a pointer drawn over the picture that never writes to the framebuffer;
+- framebuffer dumps and key and pointer injection over the serial port,
+  which fit the test protocol and let a headless QEMU be checked by eye.
+
+## 0.5, Vega
+
+Considered. The desktop: windows, a window manager, and a toolkit, after
+VentureOS but in a direction of its own, to be discussed when 0.4 is done.
+
+## Ideas
+
+Worth doing someday, in no order, and not yet given a release.
+
+- **A second core,** started through PSCI on aarch64 and the APIC on x86_64.
+- **Storage,** on virtio-blk, with a filesystem.
+- **Apps as separate files,** loaded and run in their own tasks, with a
+  crash in an app reported without taking the system down, as Bevel OS does.
+- **Networking,** on virtio-net.
+- **Real hardware,** such as a Raspberry Pi or a PC, starting with a serial
+  console.
+- **UEFI boot,** beside QEMU's direct boot.
+- **RISC-V,** whose bare-metal Embedded Swift library the toolchain already
+  ships (`riscv64-none-none-eabi`).
+- **Your own libraries in the kernel:** whether swift-cst, or Hudini's
+  UIScript reader, can build under Embedded Swift.
+- **Release notes and tags** made from the roadmap, and published images.
+
+## Risks
+
+- Embedded Swift is still experimental. Its flags, and the runtime symbols
+  it needs, can change between toolchains, so the toolchain stays pinned in
+  `.swift-version` and each upgrade is a change of its own.
+- Everything runs on QEMU only. The UARTs, power-off, and memory layout are
+  QEMU's, and nothing has run on real hardware.
+- Booting aarch64 as a Linux `Image` hasn't been tried yet.
+- The heap will be the first use of Embedded Swift's allocation hooks on
+  bare metal here; a bug in the allocator lands in every class and array.
+- QEMU's version differs between machines: 11.1 on macOS, 8.2 on Ubuntu
+  24.04 and CI. Behaviour tested on one isn't guaranteed on the other.
+
+## Revision history
+
+| Date | Change | Summary |
+|---|---|---|
+| 2026-12-12 | major | The roadmap starts, by my decision: releases named after the brightest stars, versions worked out by the Makefile from `GitVersion.txt`, and no scorecard for now. The foundations are 0.1, Sirius, complete. 0.2, Canopus, memory and time, is in development. The desktop's direction waits for 0.5. |

@@ -112,6 +112,9 @@ Describe only what works today.
   exceptions, or the current limits change.
 - [Kernel/Arch/README.md](Kernel/Arch/README.md) when what an architecture
   provides changes.
+- [docs/ROADMAP.md](docs/ROADMAP.md): tick what landed, move releases
+  between stages, and add a revision-history line. Leave scope decisions,
+  and starting a new release, to Tony Bark.
 - This file when the layout or rules change, and [REVIEW.md](REVIEW.md)
   when the checks a review should make change.
 

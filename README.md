@@ -14,7 +14,8 @@ with the faulting address. Kernel test suites boot in QEMU and report their
 results, and CI runs them on every push and pull request.
 
 There's no heap, memory management, interrupts, or second core yet. See
-[Current limits](docs/architecture.md#current-limits).
+[Current limits](docs/architecture.md#current-limits), and the
+[roadmap](docs/ROADMAP.md) for what's next.
 
 ## Quick start
 
@@ -56,6 +57,8 @@ PASS Traps: panicked as expected (Swift runtime trap)
   serial protocol, and CI.
 - [Architecture](docs/architecture.md): how the kernel boots on each
   architecture, how the code is laid out, and what's missing.
+- [Roadmap](docs/ROADMAP.md): how Osmium releases, the release in
+  development, the ones considered, ideas, and risks.
 - [Kernel/Arch/README.md](Kernel/Arch/README.md): what an architecture
   provides.
 
