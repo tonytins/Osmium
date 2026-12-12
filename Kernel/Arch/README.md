@@ -10,10 +10,17 @@ choosing the folder is the choice of architecture.
 - `arch.mk`: `SWIFT_TARGET`, `CLANG_TARGET`, any `ARCH_SWIFTFLAGS` and
   `ARCH_CFLAGS`, and the `QEMU` command and `QEMU_FLAGS` for `make run`.
 - `linker.ld`: the memory layout. It defines `__kernel_start`,
-  `__kernel_end`, `__bss_start`, `__bss_end`, and `__stack_top`.
-- `Boot.S`: `_start`, which sets up the stack, zeroes `.bss`, and calls
-  `kmain` on the first core only. It also holds any routine that needs
-  special instructions, declared for Swift in `Kernel/Bridge.h`.
+  `__kernel_end`, `__bss_start`, `__bss_end`, `__stack_top`, and
+  `__exception_stack_top`.
+- `Boot.S`: `_start`, which sets up the stack, zeroes `.bss`, installs
+  the exception handlers, and calls `kmain` on the first core only. Each
+  handler moves to the exception stack and calls `arch_exception`. Boot.S
+  also holds any routine that needs special instructions, declared for
+  Swift in `Kernel/Bridge.h`.
+- `Exceptions.swift`: `arch_exception`, exported with `@_cdecl`. It takes
+  whatever registers describe the exception on that architecture and calls
+  `panic` with a description and the faulting address. A Swift runtime
+  trap should say so, since it's the most common cause.
 - `Platform.swift`: an `enum Platform` with these members, which
   `Kernel/Core/` calls:
 

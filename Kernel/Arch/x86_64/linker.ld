@@ -36,9 +36,15 @@ SECTIONS
         __bss_end = .;
     }
 
+    /* Exception handlers switch to their own stack once they start, so
+       the report doesn't run on the stack that faulted. The CPU still
+       pushes its frame on the old stack first; if that stack is unusable,
+       the result is a triple fault until the IDT uses IST stacks. */
     .stack (NOLOAD) : ALIGN(16) {
         . += 64K;
         __stack_top = .;
+        . += 16K;
+        __exception_stack_top = .;
     }
 
     __kernel_end = .;

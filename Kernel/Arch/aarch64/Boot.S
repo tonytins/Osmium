@@ -21,6 +21,10 @@ _start:
     ldr     x0, =__stack_top
     mov     sp, x0
 
+    ldr     x0, =exception_vectors
+    msr     vbar_el1, x0
+    isb
+
     ldr     x0, =__bss_start
     ldr     x1, =__bss_end
 1:  cmp     x0, x1
@@ -35,6 +39,28 @@ park:
     b       park
 
     .text
+
+// The exception vector table: 16 entries of 128 bytes, 2 KiB aligned (Arm
+// ARM D1.10.2). Each entry passes its index to exception_common, which
+// moves to the exception stack and hands the syndrome registers to
+// arch_exception in Exceptions.swift. Nothing returns from there, so no
+// registers are saved.
+    .balign 2048
+exception_vectors:
+    .irp    index, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    .balign 128
+    mov     x0, #\index
+    b       exception_common
+    .endr
+
+exception_common:
+    mrs     x1, esr_el1
+    mrs     x2, elr_el1
+    mrs     x3, far_el1
+    ldr     x4, =__exception_stack_top
+    mov     sp, x4
+    bl      arch_exception          // never returns
+    b       arch_halt
 
 // uint64_t arch_current_el(void): the exception level, from CurrentEL bits 3:2.
     .global arch_current_el

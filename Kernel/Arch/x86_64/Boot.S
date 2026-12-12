@@ -4,7 +4,7 @@
 // .note.Xen note below and jumps there in 32-bit protected mode, with
 // paging off, flat segments, and no stack (PVH boot ABI, in Xen's
 // docs/misc/pvh.pandoc). _start checks for long mode, builds page tables,
-// switches to 64-bit mode, and calls kmain.
+// switches to 64-bit mode, installs the exception handlers, and calls kmain.
 
 // Xen ELF note type 18, XEN_ELFNOTE_PHYS32_ENTRY: the 32-bit entry address.
     .section .note.Xen, "a", @note
@@ -112,10 +112,93 @@ long_mode:
     // __stack_top is 16-byte aligned, so after the call pushes the return
     // address, kmain sees the alignment the SysV ABI requires.
     mov     $__stack_top, %rsp
+
+    // Fill the IDT's first 32 entries, the CPU exceptions, with 64-bit
+    // interrupt gates (Intel SDM Vol. 3A, section 6.14.1): offset bits
+    // 15:0, code segment 0x08, type 0x8E (present, ring 0, interrupt gate,
+    // no IST), offset bits 31:16, then offset bits 63:32.
+    mov     $exception_stubs, %rax
+    mov     $idt, %rdi
+    mov     $32, %ecx
+1:  mov     %rax, %rdx
+    mov     %dx, (%rdi)
+    movw    $0x08, 2(%rdi)
+    movw    $0x8E00, 4(%rdi)
+    shr     $16, %rdx
+    mov     %dx, 6(%rdi)
+    shr     $16, %rdx
+    mov     %edx, 8(%rdi)
+    movl    $0, 12(%rdi)
+    add     $16, %rax
+    add     $16, %rdi
+    loop    1b
+    lidt    idt_pointer
+
     call    kmain                   // never returns
     jmp     arch_halt
 
     .text
+
+// One 16-byte stub per exception vector, so stub n is at
+// exception_stubs + 16 * n. The CPU pushes an error code for some vectors
+// only (Intel SDM Vol. 3A, table 6-1); the others push 0 so every frame
+// has the same layout.
+    .macro  exception_stub vector, has_error_code
+    .balign 16
+    .if     \has_error_code == 0
+    push    $0
+    .endif
+    push    $\vector
+    jmp     exception_common
+    .endm
+
+    .balign 16
+exception_stubs:
+    exception_stub 0, 0
+    exception_stub 1, 0
+    exception_stub 2, 0
+    exception_stub 3, 0
+    exception_stub 4, 0
+    exception_stub 5, 0
+    exception_stub 6, 0
+    exception_stub 7, 0
+    exception_stub 8, 1
+    exception_stub 9, 0
+    exception_stub 10, 1
+    exception_stub 11, 1
+    exception_stub 12, 1
+    exception_stub 13, 1
+    exception_stub 14, 1
+    exception_stub 15, 0
+    exception_stub 16, 0
+    exception_stub 17, 1
+    exception_stub 18, 0
+    exception_stub 19, 0
+    exception_stub 20, 0
+    exception_stub 21, 1
+    exception_stub 22, 0
+    exception_stub 23, 0
+    exception_stub 24, 0
+    exception_stub 25, 0
+    exception_stub 26, 0
+    exception_stub 27, 0
+    exception_stub 28, 0
+    exception_stub 29, 1
+    exception_stub 30, 1
+    exception_stub 31, 0
+
+// The stack now holds the vector, the error code, then the CPU's frame,
+// which starts with RIP. Move to the exception stack and hand them, with
+// CR2, to arch_exception in Exceptions.swift. Nothing returns from there,
+// so no registers are saved.
+exception_common:
+    mov     (%rsp), %rdi
+    mov     8(%rsp), %rsi
+    mov     16(%rsp), %rdx
+    mov     %cr2, %rcx
+    mov     $__exception_stack_top, %rsp
+    call    arch_exception          // never returns
+    jmp     arch_halt
 
 // void arch_halt(void): disable interrupts and stop this core for good.
     .global arch_halt
@@ -141,6 +224,10 @@ gdt_pointer:
     .word   gdt_end - gdt - 1
     .long   gdt
 
+idt_pointer:
+    .word   32 * 16 - 1
+    .quad   idt
+
     .section .bss
     .balign 4096
 pml4:
@@ -149,3 +236,5 @@ pdpt:
     .skip   4096
 page_directory:
     .skip   4096
+idt:
+    .skip   32 * 16
