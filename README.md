@@ -13,8 +13,8 @@ Swift runtime trap such as a failed `precondition`, prints a kernel panic
 with the faulting address. Kernel test suites boot in QEMU and report their
 results, and CI runs them on every push and pull request.
 
-The kernel has a heap, so it can use classes, `Array`, and `String`, but
-no paging beyond what boot sets up, interrupts, or second core yet. See
+The kernel maps all its RAM and has a heap, so it can use classes, `Array`,
+and `String`, but no interrupts or second core yet. See
 [Current limits](docs/architecture.md#current-limits), and the
 [roadmap](docs/ROADMAP.md) for what's next.
 
@@ -34,13 +34,13 @@ swift test                 # host tool tests
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on aarch64 (QEMU virt)
-Kernel image 0x0000000040080000 to 0x000000004009b230 (109 KiB)
+Kernel image 0x0000000040080000 to 0x000000004009f250 (125 KiB)
 Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
 Reserved 0x0000000044000000 to 0x0000000044100000 (1 MiB): device tree
 Usable 0x0000000040000000 to 0x0000000040080000 (512 KiB)
-Usable 0x000000004009a000 to 0x0000000044000000 (64920 KiB)
+Usable 0x00000000400a0000 to 0x0000000044000000 (64896 KiB)
 Usable 0x0000000044100000 to 0x0000000048000000 (63 MiB)
-Pages 32477 free (129908 KiB), 9 holding the page allocator's records
+Pages 32471 free (129884 KiB), 9 holding the page allocator's records
 Nothing left to do. Powering off.
 ```
 
@@ -51,7 +51,7 @@ PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
 PASS BadHeapFree: panicked as expected (Can't free this heap memory.)
 PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
-PASS BootMemory: 10 of 10 tests passed
+PASS BootMemory: 9 of 9 tests passed
 PASS DeviceTree: 28 of 28 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
@@ -59,7 +59,7 @@ PASS FragmentedMemory: panicked as expected (The usable memory splits into more 
 PASS Heap: 9 of 9 tests passed
 PASS OutOfMemory: panicked as expected (Out of memory.)
 PASS PageAllocator: 10 of 10 tests passed
-PASS Paging: 2 of 2 tests passed
+PASS Paging: 10 of 10 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS StartInfo: 13 of 13 tests passed
 PASS SwiftTypes: 4 of 4 tests passed

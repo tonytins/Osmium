@@ -4,9 +4,17 @@ enum Platform {
     static let architecture: StaticString = "x86_64"
     static let machine: StaticString = "QEMU q35"
 
-    /// Boot.S identity-maps the first 1 GiB, so that's all the kernel can
-    /// reach without a page fault.
+    /// Boot.S identity-maps the first 1 GiB with 2 MiB pages.
     static let mappedMemory: Range<UInt> = 0..<0x4000_0000
+
+    /// 16 GiB: the page table pool in Boot.S has a page directory for
+    /// each GiB up to here.
+    static let memoryLimit: UInt = 0x4_0000_0000
+
+    /// The local APIC's registers, mapped uncached, or nil if the CPU has
+    /// no APIC or its registers are inside the boot map, which maps them
+    /// as cached memory.
+    nonisolated(unsafe) private(set) static var localAPIC: UInt?
 
     /// Reads the RAM from PVH's start_info, whose address QEMU passed in
     /// ebx. There's no CPU state left to check: Boot.S stops before Swift
@@ -21,8 +29,79 @@ enum Platform {
         var memory = readMemoryMap(startInfoAt: bootArgument, readable: mappedMemory)
         // start_info reserves two ranges of the list's 16, so there's room.
         _ = memory.reserved.append(MemoryRange(start: 0, size: 0x10_0000), "first 1 MiB, for the BIOS")
+        localAPIC = mapLocalAPIC()
         return memory
     }
+
+    /// Maps the 2 MiB page holding the local APIC's registers, uncached,
+    /// and returns their address. CPUID leaf 1's EDX bit 9 says there's an
+    /// APIC, and the IA32_APIC_BASE MSR (0x1B) has its base in bits 51:12
+    /// (Intel SDM Vol. 3A, section 11.4.4).
+    private static func mapLocalAPIC() -> UInt? {
+        guard cpuid_edx(1) & (1 << 9) != 0 else {
+            return nil
+        }
+        let base = UInt(msr_read(0x1B) & 0x000F_FFFF_FFFF_F000)
+        guard base >= mappedMemory.upperBound, base < memoryLimit else {
+            return nil
+        }
+        let page = base & ~(largePageSize - 1)
+        guard map(page, flags: uncachedPage) else {
+            return nil
+        }
+        arch_page_tables_changed()
+        return base
+    }
+
+    /// Maps `range` one to one as cached memory, with 2 MiB pages, and
+    /// returns where mapping stopped: `range.end`, or earlier if the page
+    /// table pool ran out. `range` is in whole 2 MiB pages, outside the
+    /// boot map and below `memoryLimit`. Anything already mapped is left
+    /// as it is.
+    static func mapRAM(_ range: MemoryRange) -> UInt {
+        var address = range.start
+        defer { arch_page_tables_changed() }
+        while address < range.end {
+            guard map(address, flags: cachedPage) else {
+                return address
+            }
+            address += largePageSize
+        }
+        return address
+    }
+
+    /// Maps the 2 MiB page at `address` in the boot map's page directory
+    /// pointer table, taking a page directory from the pool if its GiB
+    /// has none. Returns false if the pool is empty.
+    private static func map(_ address: UInt, flags: UInt64) -> Bool {
+        let directoryPointers = UnsafeMutablePointer<UInt64>(bitPattern: boot_page_table_address())!
+        let index = Int(address >> 30)
+        var entry = directoryPointers[index]
+        if entry & present == 0 {
+            guard let table = pageTablePool.take() else {
+                return false
+            }
+            entry = UInt64(table) | present | writable
+            directoryPointers[index] = entry
+        }
+        let directory = UnsafeMutablePointer<UInt64>(bitPattern: UInt(entry & addressMask))!
+        let directoryIndex = Int((address >> 21) & 511)
+        if directory[directoryIndex] & present == 0 {
+            directory[directoryIndex] = UInt64(address) | flags
+        }
+        return true
+    }
+
+    // Page table entry bits (Intel SDM Vol. 3A, section 4.5): present (0),
+    // writable (1), PWT and PCD (3 and 4), which together make a page
+    // uncached under the default PAT, and PS (7), which makes a page
+    // directory entry a 2 MiB page.
+    private static let present: UInt64 = 1 << 0
+    private static let writable: UInt64 = 1 << 1
+    private static let cachedPage: UInt64 = present | writable | (1 << 7)
+    private static let uncachedPage: UInt64 = cachedPage | (1 << 3) | (1 << 4)
+    /// An entry's physical address, bits 51:12.
+    private static let addressMask: UInt64 = 0x000F_FFFF_FFFF_F000
 
     /// Writes one byte to the COM1 serial port (I/O port 0x3F8), waiting
     /// until the 16550 UART can take it: line status register 0x3FD, bit 5

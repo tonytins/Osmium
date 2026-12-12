@@ -18,8 +18,9 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write("\n")
 
     let memory = Platform.start(bootArgument: bootArgument)
-    pageAllocator = PageAllocator(usable: findUsableMemory(memory))
-    var run = TestRun(memory: memory)
+    let reachable = mapMemory(memory.ram)
+    pageAllocator = PageAllocator(usable: findUsableMemory(memory, reachable: reachable))
+    var run = TestRun(memory: memory, reachable: reachable)
     Suite.run(&run)
 
     Console.write("SUITE DONE ")
@@ -36,11 +37,13 @@ struct TestRun {
     private(set) var failed: UInt = 0
     /// The memory `Platform.start` returned, for tests to check.
     let memory: BootMemory
+    /// The RAM `mapMemory` made reachable.
+    let reachable: MemoryMap
 
     /// Runs `body` as one test. Its name can't contain a colon, which ends
     /// the name in a `TEST FAIL` line.
     mutating func test(_ name: StaticString, _ body: (inout TestContext) -> Void) {
-        var context = TestContext(memory: memory)
+        var context = TestContext(memory: memory, reachable: reachable)
         if contains(name, UInt8(ascii: ":")) {
             context.expect(false, "test names can't contain ':'")
         } else {
@@ -73,11 +76,14 @@ struct TestRun {
 struct TestContext {
     /// The memory `Platform.start` returned when the test kernel booted.
     let memory: BootMemory
+    /// The RAM `mapMemory` made reachable when the test kernel booted.
+    let reachable: MemoryMap
     fileprivate var failure: StaticString?
     fileprivate var captured: TextCapture?
 
-    fileprivate init(memory: BootMemory) {
+    fileprivate init(memory: BootMemory, reachable: MemoryMap) {
         self.memory = memory
+        self.reachable = reachable
     }
 
     /// Tells the runner that this test ends the suite in a panic whose

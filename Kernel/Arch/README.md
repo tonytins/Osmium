@@ -17,13 +17,16 @@ choosing the folder is the choice of architecture.
   `__kernel_end`, `__bss_start`, `__bss_end`, `__stack_top`, and
   `__exception_stack_top`. aarch64's also defines `__kernel_size` for its
   Image header.
-- `Boot.S`: `_start`, which sets up the stack, zeroes `.bss`, installs
-  the exception handlers, and calls `kmain` on the first core only, with
-  the address of whatever the boot loader passed, or 0 if it passed
-  nothing. Each
-  handler moves to the exception stack and calls `arch_exception`. Boot.S
-  also holds any routine that needs special instructions, declared for
-  Swift in `Kernel/Bridge.h`.
+- `Boot.S`: `_start`, which sets up the stack, zeroes `.bss`, maps
+  `Platform.mappedMemory` one to one, installs the exception handlers, and
+  calls `kmain` on the first core only, with the address of whatever the
+  boot loader passed, or 0 if it passed nothing. Each handler moves to the
+  exception stack and calls `arch_exception`. It also defines
+  `boot_page_table`, the table `mapRAM` adds to, and `page_table_pool` to
+  `page_table_pool_end`, zeroed 4 KiB tables for it, and
+  `arch_page_tables_changed`, which makes added entries take effect.
+  Boot.S also holds any routine that needs special instructions, declared
+  for Swift in `Kernel/Bridge.h`.
 - `Exceptions.swift`: `arch_exception`, exported with `@_cdecl`. It takes
   whatever registers describe the exception on that architecture and calls
   `panic` with a description and the faulting address. A Swift runtime
@@ -35,7 +38,9 @@ choosing the folder is the choice of architecture.
   | --- | --- |
   | `static let architecture: StaticString` | Name shown at boot, such as `aarch64` |
   | `static let machine: StaticString` | Machine shown at boot, such as `QEMU virt` |
-  | `static let mappedMemory: Range<UInt>` | The RAM the kernel maps, which it can reach without faulting; RAM outside it isn't used |
+  | `static let mappedMemory: Range<UInt>` | What `Boot.S` maps one to one, which the boot loader's data must be inside. Its end must be on a 2 MiB boundary |
+  | `static let memoryLimit: UInt` | RAM at or above this isn't mapped |
+  | `static func mapRAM(_ range: MemoryRange) -> UInt` | Maps `range`, in whole 2 MiB pages above `mappedMemory`, one to one as cached memory, with tables from `pageTablePool`. Returns where it stopped, which is before `range.end` only if the pool ran out |
   | `static func start(bootArgument: UInt) -> BootMemory` | Panics if the CPU isn't in the state the kernel expects, reads what the boot loader passed, and returns the RAM it reported and what's reserved in it, including the boot loader's own data |
   | `static func write(_ byte: UInt8)` | Writes one byte to the serial port |
   | `static func powerOff() -> Never` | Turns the machine off |

@@ -33,6 +33,29 @@ static inline uintptr_t kernel_image_end(void) {
     return (uintptr_t)__kernel_end;
 }
 
+// The page tables each Boot.S builds in .bss. boot_page_table is the table
+// Swift adds RAM to: the level 1 table on aarch64, and the page directory
+// pointer table under the first PML4 entry on x86_64. The pool holds
+// zeroed tables for Kernel/Core/Paging.swift to take.
+static inline uintptr_t boot_page_table_address(void) {
+    extern char boot_page_table[];
+    return (uintptr_t)boot_page_table;
+}
+
+static inline uintptr_t page_table_pool_start_address(void) {
+    extern char page_table_pool[];
+    return (uintptr_t)page_table_pool;
+}
+
+static inline uintptr_t page_table_pool_end_address(void) {
+    extern char page_table_pool_end[];
+    return (uintptr_t)page_table_pool_end;
+}
+
+// Makes page table entries Swift added visible to the CPU's table walks.
+// Only for entries that were empty: changing or removing one needs more.
+void arch_page_tables_changed(void);
+
 // Test fixtures, from Testing/Fixtures.S. Only test kernels link them.
 static inline uintptr_t fixture_virt_dtb_address(void) {
     extern char fixture_virt_dtb[];
@@ -97,6 +120,20 @@ static inline void port_write8(uint16_t port, uint8_t value) {
 
 static inline void port_write16(uint16_t port, uint16_t value) {
     __asm__ volatile("outw %0, %1" : : "a"(value), "Nd"(port));
+}
+
+// Reads a model-specific register.
+static inline uint64_t msr_read(uint32_t msr) {
+    uint32_t low, high;
+    __asm__ volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(msr));
+    return ((uint64_t)high << 32) | low;
+}
+
+// CPUID's EDX for `leaf`, subleaf 0.
+static inline uint32_t cpuid_edx(uint32_t leaf) {
+    uint32_t eax, ebx, ecx, edx;
+    __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(leaf), "c"(0));
+    return edx;
 }
 
 _Noreturn void arch_halt(void);

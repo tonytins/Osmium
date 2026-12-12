@@ -49,12 +49,12 @@ _start:
     // Identity-map the first 1 GiB with 2 MiB pages: one PML4 entry, one
     // PDPT entry, and 512 page directory entries. Bit 0 is present, bit 1
     // writable, and bit 7 (PS) makes a directory entry a 2 MiB page.
-    mov     $pdpt, %eax
+    mov     $boot_page_table, %eax
     or      $0x3, %eax
     mov     %eax, pml4
     mov     $page_directory, %eax
     or      $0x3, %eax
-    mov     %eax, pdpt
+    mov     %eax, boot_page_table
     mov     $page_directory, %edi
     mov     $0x83, %eax
     mov     $512, %ecx
@@ -207,6 +207,16 @@ exception_common:
     call    arch_exception          // never returns
     jmp     arch_halt
 
+// void arch_page_tables_changed(void): reload CR3, which flushes the
+// paging-structure caches, so entries Swift added are used. A not-present
+// entry is never cached in the TLB (Intel SDM Vol. 3A, section 4.10.2.3),
+// so this is caution rather than a requirement.
+    .global arch_page_tables_changed
+arch_page_tables_changed:
+    mov     %cr3, %rax
+    mov     %rax, %cr3
+    ret
+
 // void arch_halt(void): disable interrupts and stop this core for good.
     .global arch_halt
 arch_halt:
@@ -239,9 +249,21 @@ idt_pointer:
     .balign 4096
 pml4:
     .skip   4096
-pdpt:
+// The page directory pointer table under PML4 entry 0, covering the first
+// 512 GiB. Paging.swift adds page directories to it.
+    .global boot_page_table
+boot_page_table:
     .skip   4096
 page_directory:
     .skip   4096
+
+// Page directories for Paging.swift, one for each GiB mapped beyond the
+// first, up to Platform.memoryLimit of 16 GiB. The local APIC's GiB shares
+// one with any RAM in it.
+    .balign 4096
+    .global page_table_pool, page_table_pool_end
+page_table_pool:
+    .skip   15 * 4096
+page_table_pool_end:
 idt:
     .skip   32 * 16

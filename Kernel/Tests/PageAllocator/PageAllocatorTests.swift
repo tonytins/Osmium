@@ -5,7 +5,7 @@ enum Suite {
 
     static func run(_ run: inout TestRun) {
         run.test("the boot's allocator manages the usable memory") { context in
-            let usable = findUsableMemory(context.memory)
+            let usable = findUsableMemory(context.memory, reachable: context.reachable)
             var pages = 0
             var records = 0
             for index in 0..<usable.count {
@@ -21,7 +21,7 @@ enum Suite {
             context.expect(pageAllocator.freePages == pages, "nothing allocated yet")
         }
         run.test("the boot's allocator hands out usable pages") { context in
-            let usable = findUsableMemory(context.memory)
+            let usable = findUsableMemory(context.memory, reachable: context.reachable)
             guard let address = pageAllocator.allocate(pages: 2) else {
                 context.expect(false, "two pages")
                 return

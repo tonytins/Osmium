@@ -94,7 +94,7 @@ know how much memory it had. Linux's `Image` format gets one.
 **0.2.3xx, paging**
 
 - [x] aarch64 turns its MMU and caches on, and drops `-mstrict-align`.
-- [ ] x86_64 maps memory beyond the first 1 GiB, including the APIC.
+- [x] x86_64 maps memory beyond the first 1 GiB, including the APIC.
 - [ ] Guard pages under every stack, so an overflow faults rather than
   writing over what's below it.
 - [ ] IST stacks on x86_64, so a fault with a bad stack pointer is reported
@@ -164,6 +164,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-12 | minor | Both architectures map all the RAM the boot loader reports, beyond the boot map, in 2 MiB pages or 1 GiB blocks, from a fixed pool of page tables: up to 16 GiB on x86_64 and 512 GiB on aarch64. x86_64 maps its local APIC uncached. A suite can boot with its own QEMU flags. |
 | 2026-12-12 | minor | 0.2.3xx begins, with `GitVersion.txt` at `0.2.300`: map all RAM from the memory map on both architectures, with the page tables in a fixed pool, then IST stacks on x86_64, then guard pages. aarch64 now turns its MMU and caches on in `Boot.S`, mapping its devices and the first 1 GiB of RAM, and drops `-mstrict-align`, which retires the risk of exclusive loads and stores on Device memory. |
 | 2026-12-12 | minor | The heap lands: `posix_memalign` and `free` with blocks of 16 to 1024 bytes and whole pages beyond, the Unicode tables for `String`, and a fixed hash seed. The kernel can use classes, `Array`, `String`, and `Dictionary`. 0.2.2xx, the heap, is complete. |
 | 2026-12-12 | minor | The page allocator lands: runs of whole pages from the usable memory, one byte of state per page, and a panic for freeing what isn't allocated. |

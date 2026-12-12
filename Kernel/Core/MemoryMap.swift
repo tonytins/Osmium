@@ -91,17 +91,15 @@ struct BootMemory {
     var reserved: ReservationList
 }
 
-/// The whole pages of RAM nothing is using: `ram`, limited to `reachable`,
-/// without `reserved` or the kernel image. Ranges shrink inward to page
-/// boundaries; reservations grow outward to them. Returns nil if the
-/// result needs more than `MemoryMap.capacity` ranges.
-func usableMemory(_ memory: BootMemory, kernel: MemoryRange, reachable: Range<UInt>) -> MemoryMap? {
+/// The whole pages of RAM nothing is using: `ram`, without `reserved` or
+/// the kernel image. Ranges shrink inward to page boundaries; reservations
+/// grow outward to them. Returns nil if the result needs more than
+/// `MemoryMap.capacity` ranges.
+func usableMemory(_ memory: BootMemory, kernel: MemoryRange) -> MemoryMap? {
     var usable = MemoryMap()
     for index in 0..<memory.ram.count {
         let range = memory.ram[index]
-        let start = max(range.start, reachable.lowerBound)
-        let end = min(range.end, reachable.upperBound)
-        guard let pages = wholePages(start, end) else {
+        guard let pages = wholePages(range.start, range.end) else {
             continue
         }
         guard usable.append(pages) else {
@@ -162,13 +160,13 @@ private func subtract(_ taken: MemoryRange, from map: MemoryMap) -> MemoryMap? {
     return result
 }
 
-/// The usable memory for this boot: `memory` without the kernel image,
-/// within what `Platform.mappedMemory` reaches. Panics if it splits into
-/// more ranges than a `MemoryMap` holds.
-func findUsableMemory(_ memory: BootMemory) -> MemoryMap {
+/// The usable memory for this boot: the `reachable` RAM, which `mapMemory`
+/// returns, without `memory`'s reservations or the kernel image. Panics if
+/// it splits into more ranges than a `MemoryMap` holds.
+func findUsableMemory(_ memory: BootMemory, reachable: MemoryMap) -> MemoryMap {
     let start = kernel_image_start()
     let kernel = MemoryRange(start: start, size: kernel_image_end() - start)
-    guard let usable = usableMemory(memory, kernel: kernel, reachable: Platform.mappedMemory) else {
+    guard let usable = usableMemory(BootMemory(ram: reachable, reserved: memory.reserved), kernel: kernel) else {
         panic("The usable memory splits into more than 16 ranges.")
     }
     return usable

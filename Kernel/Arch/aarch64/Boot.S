@@ -102,7 +102,7 @@ primary_entry:
     // Block 0 is device memory, holding QEMU virt's UART, GIC, and other
     // devices. Block 1 is the first 1 GiB of RAM, holding the kernel and
     // the device tree. Platform.mappedMemory describes the same map.
-2:  ldr     x0, =boot_level1_table
+2:  ldr     x0, =boot_page_table
     ldr     x1, =BOOT_DEVICE_BLOCK
     str     x1, [x0]
     ldr     x1, =BOOT_RAM_BLOCK
@@ -142,7 +142,7 @@ primary_entry:
     bfi     x0, x1, #32, #3
     msr     tcr_el1, x0
 
-    ldr     x0, =boot_level1_table
+    ldr     x0, =boot_page_table
     msr     ttbr0_el1, x0
     isb
     tlbi    vmalle1
@@ -213,6 +213,16 @@ exception_common:
     bl      arch_exception          // never returns
     b       arch_halt
 
+// void arch_page_tables_changed(void): a store barrier, so the table walker
+// sees entries Swift added before anything uses them, then a context
+// synchronization. Entries that were invalid aren't in the TLB, so none
+// needs invalidating (Arm ARM D8.13.1).
+    .global arch_page_tables_changed
+arch_page_tables_changed:
+    dsb     ishst
+    isb
+    ret
+
 // uint64_t arch_system_control(void): SCTLR_EL1, for the suites to check
 // the MMU and caches are on.
     .global arch_system_control
@@ -261,7 +271,17 @@ arch_halt:
 
     .section .bss
 // The boot map's level 1 table: 512 entries of 1 GiB, 4 KiB aligned for
-// TTBR0_EL1.
+// TTBR0_EL1. Paging.swift adds RAM beyond the boot map to it.
     .balign 4096
-boot_level1_table:
+    .global boot_page_table
+boot_page_table:
     .skip   4096
+
+// Level 2 tables for Paging.swift. RAM is mapped in 1 GiB blocks, so only
+// a range that starts or ends inside a GiB needs one: one or two for each
+// RAM range. Four covers QEMU's virt machine, which has one.
+    .balign 4096
+    .global page_table_pool, page_table_pool_end
+page_table_pool:
+    .skip   4 * 4096
+page_table_pool_end:

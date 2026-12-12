@@ -26,7 +26,7 @@ PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
 PASS BadHeapFree: panicked as expected (Can't free this heap memory.)
 PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
-PASS BootMemory: 10 of 10 tests passed
+PASS BootMemory: 9 of 9 tests passed
 PASS DeviceTree: 28 of 28 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
@@ -34,7 +34,7 @@ PASS FragmentedMemory: panicked as expected (The usable memory splits into more 
 PASS Heap: 9 of 9 tests passed
 PASS OutOfMemory: panicked as expected (Out of memory.)
 PASS PageAllocator: 10 of 10 tests passed
-PASS Paging: 2 of 2 tests passed
+PASS Paging: 10 of 10 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS StartInfo: 13 of 13 tests passed
 PASS SwiftTypes: 4 of 4 tests passed
@@ -102,13 +102,21 @@ The harness, in `Kernel/Testing/Testing.swift`:
 | `context.expectPanic(_ message:)` | Says the test will end the suite in a panic whose message starts with `message` |
 | `TextCapture` | Collects up to 32 bytes of output, such as a formatter's, to compare |
 | `context.memory` | The `BootMemory` `Platform.start(bootArgument:)` read when the suite booted |
+| `context.reachable` | The RAM `mapMemory` made reachable when the suite booted |
 
 A test kernel starts the platform just after `SUITE START`, so a panic
 while reading what the boot loader passed, such as a bad device tree, fails
 the suite as an unexpected panic. It sets up `pageAllocator` from the
-usable memory too, as the real kernel does. A suite that needs memory of
-its own to change, such as `PageAllocator`, borrows pages from it and gives
-them back.
+usable memory too, after mapping all RAM, as the real kernel does. A
+suite that needs memory of its own to change, such as `PageAllocator`,
+borrows pages from it and gives them back.
+
+Every suite boots with the architecture's `QEMU_FLAGS`, with 128 MiB of
+RAM. A suite that needs a different machine puts QEMU options on one line
+in a `qemu-flags` file in its folder, and `make test` adds them for that
+suite alone. QEMU takes the last `-m` it's given, so `Paging`'s file,
+`-m 5000M`, gives it RAM past the boot map on both architectures and past
+x86_64's PCI hole.
 
 ### Fixtures
 

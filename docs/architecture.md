@@ -150,7 +150,7 @@ Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)
 Reserved 0x0000000000001580 to 0x00000000000015b8 (1 KiB): PVH start_info
 Reserved 0x00000000000015c8 to 0x00000000000016a0 (1 KiB): PVH memory map
 Reserved 0x0000000000000000 to 0x0000000000100000 (1 MiB): first 1 MiB, for the BIOS
-Usable 0x000000000011b000 to 0x0000000007fdf000 (129808 KiB)
+Usable 0x000000000012a000 to 0x0000000007fdf000 (129748 KiB)
 ```
 
 With more than about 2 GiB, `q35` puts the rest above 4 GiB, as a third
@@ -169,11 +169,9 @@ halts while it waits.
 loader reported, and the reservations within it. `findUsableMemory` in
 `Kernel/Core/MemoryMap.swift` works out what's left:
 
-1. Each RAM range is cut to `Platform.mappedMemory`, the memory the kernel
-   can reach: what each `Boot.S` maps, the first 1 GiB of the address
-   space on x86_64 and the first 1 GiB of RAM on aarch64. Memory beyond
-   it, such as with `-m 4G`, isn't usable yet.
-2. It shrinks to whole 4 KiB pages.
+1. `mapMemory` maps the RAM beyond the boot map and returns the RAM the
+   kernel can reach, as [Mapping RAM](#mapping-ram) describes.
+2. Each reachable range shrinks to whole 4 KiB pages.
 3. The kernel image and every reservation are taken out, each grown to
    whole pages.
 
@@ -183,7 +181,7 @@ The kernel prints all three at boot. On aarch64 with 128 MiB:
 Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
 Reserved 0x0000000044000000 to 0x0000000044100000 (1 MiB): device tree
 Usable 0x0000000040000000 to 0x0000000040080000 (512 KiB)
-Usable 0x000000004009c000 to 0x0000000044000000 (64912 KiB)
+Usable 0x00000000400a0000 to 0x0000000044000000 (64896 KiB)
 Usable 0x0000000044100000 to 0x0000000048000000 (63 MiB)
 ```
 
@@ -199,8 +197,48 @@ than losing some of it.
 | Boot loader's data | Device tree at `0x44000000` with 128 MiB of RAM | `start_info` at `0x1580`, its memory map at `0x15c8` |
 | Stack | 64 KiB, after `.bss` | 64 KiB, after `.bss` |
 | Exception stack | 16 KiB, after the stack | 16 KiB, after the stack |
-| Page tables | 4 KiB in `.bss`, mapping 2 GiB | 12 KiB in `.bss`, mapping 1 GiB |
-| Image size, with stacks | 109 KiB | 106 KiB |
+| Boot map | 4 KiB in `.bss`: devices, and 1 GiB of RAM | 12 KiB in `.bss`: the first 1 GiB |
+| Page table pool | 4 level 2 tables, 16 KiB | 15 page directories, 60 KiB |
+| Image size, with stacks | 125 KiB | 166 KiB |
+
+### Mapping RAM
+
+Each `Boot.S` maps enough to run Swift: `Platform.mappedMemory`, the first
+1 GiB of the address space on x86_64 and the first 1 GiB of RAM on aarch64.
+`mapMemory` in `Kernel/Core/Paging.swift` adds the rest of the RAM the boot
+loader reported, before the page allocator starts:
+
+- Each RAM range splits at the end of the boot map. The part inside is
+  reachable as it is. The part above is cut at `Platform.memoryLimit` and
+  shrunk inward to whole 2 MiB pages, and `Platform.mapRAM` maps it one to
+  one as cached memory. RAM below the boot map, where aarch64 has its
+  devices, isn't used.
+- aarch64 maps whole GiBs as 1 GiB blocks in the boot map's level 1 table,
+  and the rest as 2 MiB blocks in level 2 tables. x86_64 maps 2 MiB pages
+  in page directories under the boot map's page directory pointer table.
+  1 GiB pages would need a CPU feature QEMU's default x86_64 CPU lacks.
+- New tables come from a fixed pool in each `Boot.S`'s `.bss`, since the
+  page allocator keeps its records in the RAM being mapped. x86_64's pool
+  has a directory for every GiB up to its 16 GiB limit. aarch64's limit is
+  512 GiB, what its 39-bit addresses reach, and its four tables cover the
+  partial GiBs at the ends of two RAM ranges.
+- Holes between RAM ranges, such as x86_64's PCI hole below 4 GiB, stay
+  unmapped, so a stray pointer into them faults.
+
+On x86_64, `Platform.start` also maps the 2 MiB page holding the local
+APIC's registers, uncached, at the address in the `IA32_APIC_BASE` MSR
+(`0xFEE00000` on QEMU), and keeps it in `Platform.localAPIC`.
+
+RAM that isn't mapped, at the partial 2 MiB page ending a range or past
+the limit, is reported at boot. On x86_64 with `-m 5000M`:
+
+```
+Memory 0x0000000000100000 to 0x000000007ffdf000 (2095996 KiB)
+Memory 0x0000000100000000 to 0x00000001b8800000 (2952 MiB)
+Unmapped 1916 KiB of RAM, in partial 2 MiB pages or past the page tables' limit
+Usable 0x000000000012a000 to 0x000000007fe00000 (2093912 KiB)
+Usable 0x0000000100000000 to 0x00000001b8800000 (2952 MiB)
+```
 
 ### The page allocator
 
@@ -221,7 +259,7 @@ out runs of whole pages:
 - Pages aren't cleared when they're handed out.
 
 ```
-Pages 32477 free (129908 KiB), 9 holding the page allocator's records
+Pages 32471 free (129884 KiB), 9 holding the page allocator's records
 ```
 
 Test kernels set up the same allocator before their suite runs.
@@ -279,11 +317,11 @@ stops QEMU instead of halting.
 
 ## Current limits
 
-- **Only a boot map.** Each architecture maps 1 GiB of RAM one to one, set
-  up once in `Boot.S`: x86_64 the first 1 GiB of the address space, and
-  aarch64 the first 1 GiB of RAM, with devices below it. RAM beyond that
-  is left unused. Nothing guards the end of a stack, so a stack overflow
-  goes unnoticed.
+- **One address space, mapped one to one.** RAM is mapped at its own
+  address, in pages of 2 MiB or larger, up to 16 GiB on x86_64 and 512 GiB
+  on aarch64. Code and data aren't protected from each other: everything
+  is writable and, except aarch64's devices, executable. Nothing guards
+  the end of a stack, so a stack overflow goes unnoticed.
 - **No interrupts, timers, or second core.** Interrupts stay masked, and
   only the first core runs.
 - **QEMU only.** The power-off methods, x86_64's COM1, and the load

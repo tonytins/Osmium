@@ -168,12 +168,16 @@ run: $(BOOT_IMAGE)
 
 # Runs every suite, even after one fails, and fails if any did.
 # TEST_RUNNER_FLAGS passes options to osmium-test, such as --format json.
+# A suite's qemu-flags file, if it has one, adds QEMU options for that
+# suite alone, such as more memory; QEMU takes the last -m it's given.
 test: $(TEST_BOOT_IMAGES)
 	$(SWIFT) build --product osmium-test
 	@runner="$$($(SWIFT) build --show-bin-path)/osmium-test"; status=0; \
 	for kernel in $(TEST_BOOT_IMAGES); do \
+		suite=$$(basename "$$kernel" $(BOOT_SUFFIX)); \
+		suite_flags=$$(cat "Kernel/Tests/$$suite/qemu-flags" 2>/dev/null || true); \
 		"$$runner" --timeout $(TEST_TIMEOUT) $(TEST_RUNNER_FLAGS) -- \
-			$(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_FLAGS) $(QEMU_RUN_FLAGS) -kernel "$$kernel" || status=1; \
+			$(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_FLAGS) $(QEMU_RUN_FLAGS) $$suite_flags -kernel "$$kernel" || status=1; \
 	done; \
 	exit $$status
 

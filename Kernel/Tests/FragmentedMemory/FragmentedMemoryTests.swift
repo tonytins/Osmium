@@ -16,7 +16,7 @@ enum Suite {
                 _ = reserved.append(MemoryRange(start: start + UInt(index) * mebibyte + 0x1000, size: 0x1000), "a hole")
             }
             context.expectPanic("The usable memory splits into more than 16 ranges.")
-            _ = findUsableMemory(BootMemory(ram: ram, reserved: reserved))
+            _ = findUsableMemory(BootMemory(ram: ram, reserved: reserved), reachable: ram)
         }
     }
 }

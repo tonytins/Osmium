@@ -36,7 +36,15 @@ func kmain(_ bootArgument: UInt) -> Never {
         Console.write("\n")
     }
 
-    let usable = findUsableMemory(memory)
+    let reachable = mapMemory(memory.ram)
+    let unreachable = memory.ram.totalSize - reachable.totalSize
+    if unreachable > 0 {
+        Console.write("Unmapped ")
+        writeSize(unreachable)
+        Console.write(" of RAM, in partial 2 MiB pages or past the page tables' limit\n")
+    }
+
+    let usable = findUsableMemory(memory, reachable: reachable)
     for index in 0..<usable.count {
         writeRange("Usable ", usable[index])
         Console.write("\n")
