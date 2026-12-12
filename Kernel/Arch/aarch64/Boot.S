@@ -78,6 +78,22 @@ arch_psci_system_off:
     hvc     #0
     ret
 
+// void arch_semihosting_exit(uint64_t status): ask QEMU to exit with
+// `status`, through Arm semihosting's SYS_EXIT_EXTENDED (operation 0x20,
+// with reason ADP_Stopped_ApplicationExit, 0x20026). QEMU only listens with
+// -semihosting-config enable=on; without it, hlt #0xf000 is an undefined
+// instruction.
+    .global arch_semihosting_exit
+arch_semihosting_exit:
+    sub     sp, sp, #16
+    ldr     x1, =0x20026
+    stp     x1, x0, [sp]
+    mov     x1, sp
+    mov     w0, #0x20
+    hlt     #0xf000
+    add     sp, sp, #16
+    ret
+
 // void arch_halt(void): mask interrupts and stop this core for good.
     .global arch_halt
 arch_halt:

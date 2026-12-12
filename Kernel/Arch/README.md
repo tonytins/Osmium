@@ -8,7 +8,8 @@ choosing the folder is the choice of architecture.
 ## What a folder provides
 
 - `arch.mk`: `SWIFT_TARGET`, `CLANG_TARGET`, any `ARCH_SWIFTFLAGS` and
-  `ARCH_CFLAGS`, and the `QEMU` command and `QEMU_FLAGS` for `make run`.
+  `ARCH_CFLAGS`, the `QEMU` command and `QEMU_FLAGS` for `make run`, and
+  `QEMU_TEST_FLAGS`, which `make test` adds so `exitQEMU` works.
 - `linker.ld`: the memory layout. It defines `__kernel_start`,
   `__kernel_end`, `__bss_start`, `__bss_end`, `__stack_top`, and
   `__exception_stack_top`.
@@ -32,5 +33,6 @@ choosing the folder is the choice of architecture.
   | `static func write(_ byte: UInt8)` | Writes one byte to the serial port |
   | `static func powerOff() -> Never` | Turns the machine off |
   | `static func halt() -> Never` | Stops the current core for good |
+  | `static func exitQEMU(status: UInt8) -> Never` | Stops QEMU with an exit status; test kernels only |
 
 If a folder is missing a member, the build fails with an error naming it.

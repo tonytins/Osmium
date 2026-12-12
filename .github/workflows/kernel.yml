@@ -1,0 +1,47 @@
+# Builds and tests Osmium on Linux: the host tools, then the kernel and its
+# test suites on each architecture under QEMU.
+
+name: Kernel
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+defaults:
+  run:
+    # bash, rather than the container's sh, so a failure anywhere in a
+    # pipeline fails the step.
+    shell: bash
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    container: swift:6.4.3-noble
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build
+      - run: swift test
+
+  kernel:
+    runs-on: ubuntu-24.04
+    container: swift:6.4.3-noble
+    strategy:
+      # Report both architectures, even when one fails.
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU and make
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends make qemu-system-arm qemu-system-x86
+      - run: make ARCH=${{ matrix.arch }}
+      - name: Boot the kernel and check it powers off
+        run: |
+          timeout 120 make run ARCH=${{ matrix.arch }} </dev/null | tee boot.log
+          grep -q "Nothing left to do. Powering off." boot.log
+      - run: make test ARCH=${{ matrix.arch }}

@@ -10,3 +10,6 @@ ARCH_CFLAGS := -mno-red-zone
 # banner and waits for a keypress before the kernel loads.
 QEMU := qemu-system-x86_64
 QEMU_FLAGS := -M q35 -m 128M -nic none
+
+# Test kernels stop QEMU through the isa-debug-exit device (Platform.exitQEMU).
+QEMU_TEST_FLAGS := -device isa-debug-exit,iobase=0xf4,iosize=0x04

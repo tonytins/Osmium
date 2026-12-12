@@ -29,6 +29,15 @@ enum Platform {
         halt()
     }
 
+    /// Stops QEMU through its isa-debug-exit device at port 0xF4, for test
+    /// kernels. QEMU exits with `(status << 1) | 1`, so status 0 becomes 1.
+    /// Needs QEMU_TEST_FLAGS from arch.mk, which add the device; without
+    /// it, the write does nothing and the kernel halts.
+    static func exitQEMU(status: UInt8) -> Never {
+        port_write8(0xF4, status)
+        halt()
+    }
+
     static func halt() -> Never {
         arch_halt()
     }

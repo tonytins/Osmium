@@ -25,6 +25,13 @@ enum Platform {
         panic("PSCI SYSTEM_OFF returned without powering off.")
     }
 
+    /// Stops QEMU with `status`, for test kernels. Needs QEMU_TEST_FLAGS
+    /// from arch.mk, which turn on semihosting.
+    static func exitQEMU(status: UInt8) -> Never {
+        arch_semihosting_exit(UInt64(status))
+        panic("Semihosting exit returned without stopping QEMU.")
+    }
+
     static func halt() -> Never {
         arch_halt()
     }

@@ -9,6 +9,9 @@ nonisolated(unsafe) private var isPanicking = false
 /// that starts while another is being reported, for example because the
 /// report itself faulted, halts without writing anything, so a broken
 /// console can't loop forever.
+///
+/// In a test kernel, a panic stops QEMU with status 1 instead of halting,
+/// so the test runner doesn't wait for its timeout.
 func panic(_ message: StaticString, details: () -> Void = {}) -> Never {
     if isPanicking {
         Platform.halt()
@@ -19,5 +22,9 @@ func panic(_ message: StaticString, details: () -> Void = {}) -> Never {
     Console.write(message)
     Console.write("\n")
     details()
+    #if KERNEL_TESTS
+    Platform.exitQEMU(status: 1)
+    #else
     Platform.halt()
+    #endif
 }

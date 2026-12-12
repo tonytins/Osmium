@@ -1,8 +1,16 @@
 // C declarations for Swift: hardware access Swift can't express, the
-// assembly routines in each Arch/<arch>/Boot.S, and linker script symbols.
+// assembly routines in each Arch/<arch>/Boot.S, the C runtime, and linker
+// script symbols.
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
+
+// Implemented in Runtime/Runtime.c.
+void *memset(void *destination, int value, size_t count);
+void *memcpy(void *restrict destination, const void *restrict source, size_t count);
+void *memmove(void *destination, const void *source, size_t count);
+int memcmp(const void *left, const void *right, size_t count);
 
 // Volatile access to a memory-mapped device register. The compiler won't
 // remove, merge, or reorder these against each other.
@@ -28,6 +36,7 @@ static inline uintptr_t kernel_image_end(void) {
 #if defined(__aarch64__)
 uint64_t arch_current_el(void);
 void arch_psci_system_off(void);
+void arch_semihosting_exit(uint64_t status);
 _Noreturn void arch_halt(void);
 #endif
 

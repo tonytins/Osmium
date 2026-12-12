@@ -1,0 +1,123 @@
+# Project Guidelines
+
+## Project Structure
+
+Osmium is a hobby operating system by Tony Bark, written in Embedded Swift,
+running on bare metal for `aarch64` and `x86_64` under QEMU.
+
+- `Kernel/Core/` holds portable Swift that every kernel shares: the console,
+  number formatting, and `panic`.
+- `Kernel/Arch/<arch>/` holds one architecture: `Boot.S`, `linker.ld`,
+  `arch.mk`, `Platform.swift`, and `Exceptions.swift`. What each folder must
+  provide is in [Kernel/Arch/README.md](Kernel/Arch/README.md). `ARCH` picks
+  the folder at build time; there's no protocol and no runtime dispatch.
+- `Kernel/Main/` holds `kmain` for the real kernel.
+- `Kernel/Testing/` is the test harness, with its own `kmain`, and
+  `Kernel/Tests/<Suite>/` holds one suite per folder. Each suite builds into
+  its own test kernel.
+- `Kernel/Runtime/` holds the C library functions compiled code calls, and
+  `Kernel/Bridge.h` declares everything C and assembly give to Swift.
+- `Sources/TestProtocol/` reads a test kernel's serial output and decides
+  whether the suite passed. `Sources/TestRunner/` is `osmium-test`, which
+  boots a test kernel in QEMU. `Tests/TestProtocolTests/` covers the parser.
+
+Never commit build output (`build/`, `.build/`, `.swiftpm/`, `site/`).
+
+## Build and Test
+
+```sh
+make run                   # build and boot aarch64; Ctrl-C quits
+make run ARCH=x86_64
+make test                  # boot every kernel test suite on aarch64
+make test ARCH=x86_64
+swift test                 # host tool tests
+```
+
+All four commands must pass, on both architectures, before a change is
+done. Boot the kernel too when a change affects what it does: a passing
+suite doesn't show that the real kernel still boots.
+
+- The kernel needs a swift.org toolchain (the version in `.swift-version`),
+  not Xcode's, since only the former ships the Embedded Swift library for
+  bare-metal targets and `ld.lld`. The Makefile says so when it's missing.
+- The Makefile drives `swiftc`, `clang`, and `ld.lld` directly. SwiftPM only
+  builds the host tools.
+- A suite reports on the serial port in the protocol documented in
+  `Sources/TestProtocol/SuiteReport.swift`, and `osmium-test` decides the
+  verdict from that output, not from QEMU's exit status. A suite that should
+  panic announces it with `context.expectPanic(_:)` first, so the panic and
+  exception paths are tested like everything else.
+- CI (`.github/workflows/kernel.yml`) runs the same commands on Ubuntu 24.04
+  with the `swift:6.4.3-noble` image and QEMU from apt.
+
+## Embedded Swift
+
+- Follow the `swift-guidelines` skill in `.agents/skills`. Where it
+  disagrees with this file or with what Embedded Swift allows, this file
+  wins.
+- There's no heap yet. Don't use classes, `Array`, `String`, or string
+  interpolation in the kernel; use structs, `StaticString`, `InlineArray`,
+  and the `Console.write` overloads. `print` works for string literals only.
+- The linker drops unused runtime code (`-function-sections` with
+  `--gc-sections`). If a link fails on `posix_memalign` or `free`, something
+  started allocating.
+- Keep C and assembly to what Swift can't express, in `Kernel/Bridge.h`,
+  `Kernel/Runtime/`, and the `Boot.S` files.
+- Name the register, bit, or spec section behind every magic number, as the
+  existing code does.
+
+## Golden Rules
+
+### Design Process
+
+- **Iterate.** A first design or name is a draft. Rebuild clumsy parts as
+  understanding improves.
+- **Ask when a decision is open**, and explain the reasoning behind what you
+  suggest.
+- **Keep it simple.** The simplest approach that matches what the hardware
+  and the operating system actually do wins. Don't add machinery for a
+  feature the roadmap doesn't have yet.
+- **Say what you're unsure of**: assumptions, unverified behavior, and what
+  needs testing, such as real hardware.
+
+### Never Crash (Outranks Feature Work)
+
+There's no host process underneath, because Osmium is the host: anything that
+goes wrong stops the machine, often with no explanation. Stability outranks
+features.
+
+- **Stop with a reason.** When carrying on would mean running with bad
+  state, call `panic` with a message that says what went wrong. Never halt or
+  loop silently where a message could be written.
+- **Check what the boot assumes.** Each architecture checks the CPU state it
+  depends on (`Platform.checkBootState()`, or `Boot.S` where Swift can't run
+  yet) and reports what's wrong.
+- **Keep the panic path safe.** Code that runs during a panic or an exception
+  must not fault: check an address is inside the kernel image before reading
+  it, as `isSwiftTrap` does. A panic during a panic halts without writing.
+- **Test the failure paths.** A new kind of panic or fault gets a suite that
+  triggers it and expects it.
+
+## Keeping Docs Current
+
+Describe only what works today.
+
+- [README.md](README.md) when setup, commands, status, or limits change.
+- [Kernel/Arch/README.md](Kernel/Arch/README.md) when what an architecture
+  provides changes.
+- This file when the layout or rules change.
+
+State breaking changes, new dependencies, and anything you couldn't verify,
+such as real hardware, in the summary or commit message.
+
+## Personal Configuration
+
+Keep personal preferences and machine-specific guidance in git-ignored
+`*.local` files or directories (such as `AGENTS.local.md`), rather than in
+shared project instructions. Check for relevant local guidance before
+environment-specific work. You can create or update these files for details
+such as:
+
+- Coding preferences
+- Local build and development environment
+- Personal shortcuts or workflows

@@ -1,8 +1,11 @@
-# Builds the Osmium kernel for one architecture and boots it in QEMU.
+# Builds the Osmium kernel for one architecture, boots it in QEMU, and runs
+# the kernel test suites.
 #
 #   make                  build build/$(ARCH)/osmium.elf
 #   make run              build and boot; the serial port is your terminal,
 #                         and Ctrl-C quits
+#   make test             build every suite in Kernel/Tests and run each one
+#                         in QEMU with osmium-test; SUITES=Name picks some
 #   make clean            remove build/
 #
 # ARCH picks a folder under Kernel/Arch/. Each one provides an arch.mk with
@@ -19,23 +22,32 @@ include $(ARCH_DIR)/arch.mk
 
 # The kernel needs a swift.org toolchain: it ships the Embedded Swift standard
 # library for bare-metal targets, plus the clang and ld.lld that match it.
+SWIFT ?= swift
 SWIFTC ?= swiftc
 TOOLCHAIN_BIN ?= $(shell $(SWIFTC) -print-target-info 2>/dev/null | sed -n 's|.*"runtimeResourcePath": "\(.*\)/lib/swift".*|\1/bin|p')
 CLANG := $(TOOLCHAIN_BIN)/clang
 LD := $(TOOLCHAIN_BIN)/ld.lld
 EMBEDDED_STDLIB := $(TOOLCHAIN_BIN)/../lib/swift/embedded/$(SWIFT_TARGET)
 
-BUILD := build/$(ARCH)
+# BUILD_ROOT can point outside the checkout, such as at a container's own
+# disk, to keep one machine's build output away from another's.
+BUILD_ROOT ?= build
+BUILD := $(BUILD_ROOT)/$(ARCH)
 KERNEL := $(BUILD)/osmium.elf
 
-SWIFT_SOURCES := $(sort $(wildcard Kernel/Core/*.swift) $(wildcard $(ARCH_DIR)/*.swift))
+CORE_SWIFT_SOURCES := $(sort $(wildcard Kernel/Core/*.swift) $(wildcard $(ARCH_DIR)/*.swift))
+KERNEL_SWIFT_SOURCES := $(CORE_SWIFT_SOURCES) $(sort $(wildcard Kernel/Main/*.swift))
+TESTING_SWIFT_SOURCES := $(CORE_SWIFT_SOURCES) $(sort $(wildcard Kernel/Testing/*.swift))
 C_SOURCES := $(sort $(wildcard Kernel/Runtime/*.c))
 ASM_SOURCES := $(sort $(wildcard $(ARCH_DIR)/*.S))
 
 SWIFT_OBJECT := $(BUILD)/swift/Kernel.o
 C_OBJECTS := $(C_SOURCES:Kernel/%.c=$(BUILD)/%.o)
 ASM_OBJECTS := $(ASM_SOURCES:Kernel/%.S=$(BUILD)/%.o)
-OBJECTS := $(ASM_OBJECTS) $(SWIFT_OBJECT) $(C_OBJECTS)
+
+SUITES ?= $(sort $(notdir $(patsubst %/,%,$(dir $(wildcard Kernel/Tests/*/*.swift)))))
+TEST_KERNELS := $(SUITES:%=$(BUILD)/tests/%.elf)
+TEST_TIMEOUT ?= 60
 
 # -ffreestanding keeps the C importer from reaching for the host's C
 # headers, such as the macOS SDK's or glibc's stdint.h.
@@ -57,19 +69,35 @@ CFLAGS := --target=$(CLANG_TARGET) -std=c11 -ffreestanding -fno-builtin -nostdli
 
 LDFLAGS := -T $(ARCH_DIR)/linker.ld --gc-sections -nostdlib -static
 
+QEMU_RUN_FLAGS := -display none -serial stdio -no-reboot
+
 # Rebuild everything when the build settings change.
 BUILD_INPUTS := Makefile $(ARCH_DIR)/arch.mk
 
-.PHONY: all run clean check-toolchain help
+.PHONY: all run test clean check-toolchain help
+.SECONDEXPANSION:
 
 all: $(KERNEL)
 
-$(KERNEL): $(OBJECTS) $(ARCH_DIR)/linker.ld
-	$(LD) $(LDFLAGS) -o $@ $(OBJECTS)
+$(KERNEL): $(ASM_OBJECTS) $(SWIFT_OBJECT) $(C_OBJECTS) $(ARCH_DIR)/linker.ld
+	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJECTS) $(SWIFT_OBJECT) $(C_OBJECTS)
 
-$(SWIFT_OBJECT): $(SWIFT_SOURCES) Kernel/Bridge.h $(BUILD_INPUTS) | check-toolchain
+$(SWIFT_OBJECT): $(KERNEL_SWIFT_SOURCES) Kernel/Bridge.h $(BUILD_INPUTS) | check-toolchain
 	@mkdir -p $(dir $@)
-	$(SWIFTC) $(SWIFTFLAGS) -c $(SWIFT_SOURCES) -o $@
+	$(SWIFTC) $(SWIFTFLAGS) -c $(KERNEL_SWIFT_SOURCES) -o $@
+
+# A test kernel is the core, the test harness in Kernel/Testing, and one
+# suite, built with KERNEL_TESTS so that a panic stops QEMU.
+$(BUILD)/tests/%/Kernel.o: $(TESTING_SWIFT_SOURCES) $$(wildcard Kernel/Tests/%/*.swift) Kernel/Bridge.h $(BUILD_INPUTS) | check-toolchain
+	@mkdir -p $(dir $@)
+	$(SWIFTC) $(SWIFTFLAGS) -D KERNEL_TESTS -c $(TESTING_SWIFT_SOURCES) $(wildcard Kernel/Tests/$*/*.swift) -o $@
+
+# Keep each suite's Swift object, which Make would otherwise delete as an
+# intermediate file and rebuild on every run.
+.SECONDARY: $(SUITES:%=$(BUILD)/tests/%/Kernel.o)
+
+$(BUILD)/tests/%.elf: $(ASM_OBJECTS) $(BUILD)/tests/%/Kernel.o $(C_OBJECTS) $(ARCH_DIR)/linker.ld
+	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJECTS) $(BUILD)/tests/$*/Kernel.o $(C_OBJECTS)
 
 $(BUILD)/%.o: Kernel/%.c $(BUILD_INPUTS) | check-toolchain
 	@mkdir -p $(dir $@)
@@ -85,12 +113,23 @@ check-toolchain:
 	@test -d "$(EMBEDDED_STDLIB)" || { echo "error: $(EMBEDDED_STDLIB) not found. This toolchain has no Embedded Swift library for $(SWIFT_TARGET); use a swift.org toolchain, not Xcode's." >&2; exit 1; }
 
 run: $(KERNEL)
-	$(QEMU) $(QEMU_FLAGS) -display none -serial stdio -no-reboot -kernel $(KERNEL)
+	$(QEMU) $(QEMU_FLAGS) $(QEMU_RUN_FLAGS) -kernel $(KERNEL)
+
+# Runs every suite, even after one fails, and fails if any did.
+# TEST_RUNNER_FLAGS passes options to osmium-test, such as --format json.
+test: $(TEST_KERNELS)
+	$(SWIFT) build --product osmium-test
+	@runner="$$($(SWIFT) build --show-bin-path)/osmium-test"; status=0; \
+	for kernel in $(TEST_KERNELS); do \
+		"$$runner" --timeout $(TEST_TIMEOUT) $(TEST_RUNNER_FLAGS) -- \
+			$(QEMU) $(QEMU_FLAGS) $(QEMU_TEST_FLAGS) $(QEMU_RUN_FLAGS) -kernel "$$kernel" || status=1; \
+	done; \
+	exit $$status
 
 clean:
-	rm -rf build
+	rm -rf $(BUILD_ROOT)
 
 help:
-	@echo "make [all|run|clean] [ARCH=$(SUPPORTED_ARCHS)]"
+	@echo "make [all|run|test|clean] [ARCH=$(SUPPORTED_ARCHS)] [SUITES=$(SUITES)]"
 
 -include $(C_OBJECTS:.o=.d) $(ASM_OBJECTS:.o=.d)

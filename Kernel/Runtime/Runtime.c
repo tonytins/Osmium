@@ -1,8 +1,7 @@
 // C library functions that compiled Swift and C call on their own, for
 // copies and zeroing. -fno-builtin keeps clang from turning these loops
 // back into calls to themselves.
-#include <stddef.h>
-#include <stdint.h>
+#include "Bridge.h"
 
 void *memset(void *destination, int value, size_t count) {
     uint8_t *d = destination;

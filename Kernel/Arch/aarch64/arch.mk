@@ -9,3 +9,6 @@ ARCH_CFLAGS := -mstrict-align
 
 QEMU := qemu-system-aarch64
 QEMU_FLAGS := -M virt -cpu cortex-a72 -m 128M
+
+# Test kernels stop QEMU through semihosting (Platform.exitQEMU).
+QEMU_TEST_FLAGS := -semihosting-config enable=on,target=native
