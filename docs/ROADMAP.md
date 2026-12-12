@@ -75,7 +75,7 @@ interrupts in [architecture.md](./architecture.md#current-limits) are gone.
 QEMU gives an ELF kernel on aarch64 no device tree, so today the kernel
 doesn't know how much memory it has. Linux's `Image` format gets one.
 
-- [ ] Versions: `GitVersion.txt`, the Makefile working out the version, and
+- [x] Versions: `GitVersion.txt`, the Makefile working out the version, and
   the kernel printing it in its banner.
 - [ ] aarch64 boots as a Linux `Image`, so QEMU passes the device tree's
   address in `x0`, and the kernel reads its memory and UART from it.
@@ -163,4 +163,5 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-12 | minor | 0.2.1xx begins, with `GitVersion.txt` at `0.2.100`. Versions land: `tools/version.sh` follows the GitVersion plugin's rules, with CityLimits' `GitVersion.env`, and the kernel prints its version at boot. |
 | 2026-12-12 | major | The roadmap starts, by my decision: releases named after the brightest stars, versions worked out by the Makefile from `GitVersion.txt`, and no scorecard for now. The foundations are 0.1, Sirius, complete. 0.2, Canopus, memory and time, is in development. The desktop's direction waits for 0.5. |

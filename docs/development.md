@@ -32,6 +32,7 @@ error: .../XcodeDefault.xctoolchain/usr/bin/ld.lld not found. The kernel needs a
 make                       # build/aarch64/osmium.elf
 make ARCH=x86_64           # build/x86_64/osmium.elf
 make clean                 # remove build/
+make version               # print the version the build will use
 ```
 
 `ARCH` picks a folder under `Kernel/Arch/`; an unknown one lists the
@@ -52,6 +53,38 @@ These variables change the build. Pass them on the command line, as in
 | `TEST_RUNNER_FLAGS` | none | Extra options for `osmium-test`, such as `--format json` |
 | `DEBUG_PORT` | `1234` | Port for `make debug`'s GDB server |
 
+## Versions
+
+Every build of the kernel knows its version and prints it in its banner.
+`tools/version.sh` works it out the way the
+[GitVersion](https://github.com/tonytins/GitVersion) plugin does for
+SwiftPM, and the Makefile writes it into `build/<arch>/generated/Version.swift`
+on every build, touching the file only when the version changes.
+
+- `GitVersion.txt` holds the base version, such as `0.2.100`. A `v` in front
+  and a label after it (`0.2.100-preview.1`) are allowed.
+- The patch goes up by one for each commit on the branch's first-parent
+  line after the commit that last changed `GitVersion.txt`. A merge counts
+  once, however many commits it brings in.
+- The build metadata is the branch and the commit, cut to 12 characters:
+  `0.2.103+main.1a2b3c4d5e6f`. Characters other than letters, digits, and
+  `-` in a branch name become `.`. A detached checkout leaves the branch out,
+  except under GitHub Actions, where it comes from `GITHUB_HEAD_REF` or
+  `GITHUB_REF_NAME`.
+- `GitVersion.env` holds settings, one `NAME=value` per line, with `#` for
+  comments. It accepts `GITVERSION_IGNORE_TAG_VERSION`,
+  `GITVERSION_IGNORE_BRANCH_VERSION`, and `GITVERSION_ABBREV` (4 to 40). The
+  environment wins over the file. The first two are accepted so the file
+  stays the plugin's, but Osmium never takes a version from a tag or a
+  branch name either way.
+- Outside a Git checkout, such as a source archive, the version is the base
+  alone, with a warning. A shallow clone gets a warning too, since its count
+  may be short; CI fetches the whole history.
+
+A malformed `GitVersion.txt`, or a name `GitVersion.env` doesn't know, stops
+the build with a message saying what's wrong. When a milestone's work begins,
+`GitVersion.txt` moves to its band; see the [roadmap](ROADMAP.md).
+
 ## Running
 
 ```sh
@@ -65,7 +98,7 @@ Ctrl-C quits early. The QEMU command and machine come from the
 architecture's `arch.mk`.
 
 ```
-Osmium booting on x86_64 (QEMU q35)
+Osmium 0.2.100+main.9ffdc5f91688 booting on x86_64 (QEMU q35)
 Kernel image 0x0000000000100000 to 0x0000000000118230 (97 KiB)
 Nothing left to do. Powering off.
 ```
@@ -159,6 +192,8 @@ kernel, a panic stops QEMU instead.
 ## Troubleshooting
 
 - **`Unsupported ARCH`**: the name has to match a folder in `Kernel/Arch/`.
+- **`version.sh: ...`**: `GitVersion.txt` or `GitVersion.env` has something
+  the script can't read; the message names it. See [Versions](#versions).
 - **`has no Embedded Swift library for ...`**: `swiftc` on your `PATH` is
   Xcode's, or a toolchain without Embedded Swift. Use the swift.org 6.4.3
   toolchain, or point `SWIFTC` at it.

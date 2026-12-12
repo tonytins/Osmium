@@ -20,6 +20,9 @@ running on bare metal for `aarch64` and `x86_64` under QEMU.
 - `Sources/TestProtocol/` reads a test kernel's serial output and decides
   whether the suite passed. `Sources/TestRunner/` is `osmium-test`, which
   boots a test kernel in QEMU. `Tests/TestProtocolTests/` covers the parser.
+- `tools/version.sh` works out the version from `GitVersion.txt`,
+  `GitVersion.env`, and Git, for the Makefile to build into the kernel.
+  `Tests/VersionScriptTests/` runs it against throwaway repositories.
 
 Never commit build output (`build/`, `.build/`, `.swiftpm/`, `site/`).
 

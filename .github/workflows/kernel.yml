@@ -35,10 +35,19 @@ jobs:
         arch: [aarch64, x86_64]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # tools/version.sh counts the commits since GitVersion.txt changed,
+          # so it needs the history.
+          fetch-depth: 0
+      - name: Trust the checkout
+        # The container runs as another user than the one that checked the
+        # repository out.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install QEMU and make
         run: |
           apt-get update
           apt-get install -y --no-install-recommends make qemu-system-arm qemu-system-x86
+      - run: make version
       - run: make ARCH=${{ matrix.arch }}
       - name: Boot the kernel and check it powers off
         run: |

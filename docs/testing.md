@@ -15,7 +15,7 @@ make test                  # every suite, on aarch64
 make test ARCH=x86_64      # every suite, on x86_64
 make test SUITES=Formatting
 make test SUITES="Traps Faults"
-swift test                 # the host tool's tests
+swift test                 # the host tools' tests
 ```
 
 `make test` builds a kernel for each suite, builds `osmium-test`, and runs
@@ -190,6 +190,11 @@ which feed serial output to the parser: output recorded from real kernels,
 and variations that should fail. When a kernel's output changes in a way
 the parser should notice, record the new output there.
 
+It also runs `Tests/VersionScriptTests`, which makes throwaway Git
+repositories, commits to them, and checks what `tools/version.sh` prints.
+Git runs with no global or system configuration there, so settings such as
+commit signing don't change the result. These tests need `git` on `PATH`.
+
 ## CI
 
 `.github/workflows/kernel.yml` runs on every push to `main`, on pull
@@ -197,5 +202,9 @@ requests, and by hand. On Ubuntu 24.04 with the `swift:6.4.3-noble` image
 and QEMU from apt, it runs:
 
 - `swift build` and `swift test`, once;
-- for each of aarch64 and x86_64: `make`, a boot with `make run` that must
+- for each of aarch64 and x86_64: `make version`, `make`, a boot with `make run` that must
   reach "Powering off", and `make test`.
+
+The kernel job checks out the whole history (`fetch-depth: 0`), since the
+version counts commits, and marks the checkout safe for Git, since the
+container's user doesn't own it.

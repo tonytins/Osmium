@@ -4,7 +4,9 @@
 func kmain() -> Never {
     Platform.checkBootState()
 
-    Console.write("Osmium booting on ")
+    Console.write("Osmium ")
+    Console.write(Version.text)
+    Console.write(" booting on ")
     Console.write(Platform.architecture)
     Console.write(" (")
     Console.write(Platform.machine)

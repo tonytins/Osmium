@@ -30,5 +30,8 @@ let package = Package(
             name: "TestProtocolTests",
             dependencies: ["TestProtocol"],
         ),
+        // Runs tools/version.sh, which the Makefile uses, against
+        // throwaway Git repositories.
+        .testTarget(name: "VersionScriptTests"),
     ],
 )

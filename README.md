@@ -32,7 +32,7 @@ swift test                 # host tool tests
 ```
 
 ```
-Osmium booting on aarch64 (QEMU virt)
+Osmium 0.2.100+main.9ffdc5f91688 booting on aarch64 (QEMU virt)
 Kernel image 0x0000000040080000 to 0x0000000040095940 (87 KiB)
 Nothing left to do. Powering off.
 ```
