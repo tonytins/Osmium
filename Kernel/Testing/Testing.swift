@@ -17,7 +17,9 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write(Suite.name)
     Console.write("\n")
 
-    var run = TestRun(memory: Platform.start(bootArgument: bootArgument))
+    let memory = Platform.start(bootArgument: bootArgument)
+    pageAllocator = PageAllocator(usable: findUsableMemory(memory))
+    var run = TestRun(memory: memory)
     Suite.run(&run)
 
     Console.write("SUITE DONE ")

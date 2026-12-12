@@ -23,12 +23,14 @@ every suite even after one fails. It fails if any suite did.
 
 ```
 PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
+PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS BootMemory: 10 of 10 tests passed
 PASS DeviceTree: 26 of 26 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS FragmentedMemory: panicked as expected (The usable memory splits into more than 16 ranges.)
+PASS PageAllocator: 10 of 10 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS StartInfo: 13 of 13 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
@@ -98,7 +100,10 @@ The harness, in `Kernel/Testing/Testing.swift`:
 
 A test kernel starts the platform just after `SUITE START`, so a panic
 while reading what the boot loader passed, such as a bad device tree, fails
-the suite as an unexpected panic.
+the suite as an unexpected panic. It sets up `pageAllocator` from the
+usable memory too, as the real kernel does. A suite that needs memory of
+its own to change, such as `PageAllocator`, borrows pages from it and gives
+them back.
 
 ### Fixtures
 

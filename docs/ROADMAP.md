@@ -85,7 +85,7 @@ know how much memory it had. Linux's `Image` format gets one.
 
 **0.2.2xx, the heap**
 
-- [ ] A physical page allocator over the memory map, refusing the kernel's
+- [x] A physical page allocator over the memory map, refusing the kernel's
   own pages and anything firmware reserved.
 - [ ] `posix_memalign` and `free`, which Embedded Swift calls for classes,
   `Array`, and `String`, on top of it.
@@ -168,6 +168,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-12 | minor | The page allocator lands: runs of whole pages from the usable memory, one byte of state per page, and a panic for freeing what isn't allocated. |
 | 2026-12-12 | minor | 0.2.2xx begins, with `GitVersion.txt` at `0.2.200`: a page allocator, then `posix_memalign` and `free` with blocks of power-of-two sizes, a fixed hash seed for `Dictionary` and `Set`, and the aarch64 atomics risk accepted until paging. Both readers now report reserved memory, and the kernel prints the whole pages it could hand out. |
 | 2026-12-12 | minor | x86_64 reads its RAM from the memory map in PVH's `start_info`, and both architectures print their memory map at boot. 0.2.1xx, knowing the machine, is complete. |
 | 2026-12-12 | minor | aarch64 boots as a Linux `Image`, and reads its memory and console UART from the device tree QEMU passes in `x0`. kmain now takes what the boot loader passed on both architectures, and aarch64 prints its memory at boot. |

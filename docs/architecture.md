@@ -187,7 +187,31 @@ than losing some of it.
 | Stack | 64 KiB, after `.bss` | 64 KiB, after `.bss` |
 | Exception stack | 16 KiB, after the stack | 16 KiB, after the stack |
 | Page tables | None; the MMU is off | 12 KiB in `.bss`, mapping 1 GiB |
-| Image size, with stacks | 101 KiB | 105 KiB |
+| Image size, with stacks | 102 KiB | 105 KiB |
+
+### The page allocator
+
+`kmain` hands the usable memory to the page allocator in
+`Kernel/Core/PageAllocator.swift`, the global `pageAllocator`, which hands
+out runs of whole pages:
+
+- Each usable range is a zone. A zone's first pages hold one byte of state
+  for each of its other pages, so the allocator needs no memory beyond what
+  it manages: one page of records for every 4096 pages, 9 pages for
+  aarch64's 128 MiB.
+- An allocation is a run of pages in one zone, found first fit, at any
+  power-of-two alignment from a page up. Its first page is marked as the
+  start and the rest as continuations, so freeing needs only the address.
+- Freeing an address that isn't the start of an allocation, such as a page
+  freed already, panics with `KERNEL PANIC: Can't free these pages.` and a
+  line saying why, rather than letting two owners share a page.
+- Pages aren't cleared when they're handed out.
+
+```
+Pages 32477 free (129908 KiB), 9 holding the page allocator's records
+```
+
+Test kernels set up the same allocator before their suite runs.
 
 ## Exceptions and panics
 
@@ -220,8 +244,8 @@ stops QEMU instead of halting.
 - **QEMU only.** The power-off methods, x86_64's COM1, and the load
   addresses are QEMU's `virt` and `q35` machines. Nothing has run on real
   hardware, and there's no ACPI parsing.
-- **Nothing hands out memory yet.** The kernel knows which pages are
-  usable, but has no allocator for them.
+- **Only whole pages.** The page allocator hands out runs of 4 KiB pages,
+  but nothing hands out smaller pieces yet, so Swift can't allocate.
 - **The device tree reader reads little.** It takes the memory, the
   reservations, and the console. The console must be a PL011 that's a child
   of the root, named by a full path, and `/reserved-memory` can't use

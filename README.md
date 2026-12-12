@@ -33,12 +33,13 @@ swift test                 # host tool tests
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on aarch64 (QEMU virt)
-Kernel image 0x0000000040080000 to 0x0000000040099400 (101 KiB)
+Kernel image 0x0000000040080000 to 0x00000000400997c0 (102 KiB)
 Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
 Reserved 0x0000000044000000 to 0x0000000044100000 (1 MiB): device tree
 Usable 0x0000000040000000 to 0x0000000040080000 (512 KiB)
 Usable 0x000000004009a000 to 0x0000000044000000 (64920 KiB)
 Usable 0x0000000044100000 to 0x0000000048000000 (63 MiB)
+Pages 32477 free (129908 KiB), 9 holding the page allocator's records
 Nothing left to do. Powering off.
 ```
 
@@ -46,12 +47,14 @@ Nothing left to do. Powering off.
 
 ```
 PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
+PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS BootMemory: 10 of 10 tests passed
 PASS DeviceTree: 26 of 26 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS FragmentedMemory: panicked as expected (The usable memory splits into more than 16 ranges.)
+PASS PageAllocator: 10 of 10 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS StartInfo: 13 of 13 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
