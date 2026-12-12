@@ -6,6 +6,8 @@
 #                         and Ctrl-C quits
 #   make test             build every suite in Kernel/Tests and run each one
 #                         in QEMU with osmium-test; SUITES=Name picks some
+#   make debug            boot paused, waiting for lldb on port 1234
+#   make debug-stop       stop the QEMU that make debug started
 #   make clean            remove build/
 #
 # ARCH picks a folder under Kernel/Arch/. Each one provides an arch.mk with
@@ -71,10 +73,13 @@ LDFLAGS := -T $(ARCH_DIR)/linker.ld --gc-sections -nostdlib -static
 
 QEMU_RUN_FLAGS := -display none -serial stdio -no-reboot
 
+DEBUG_PORT ?= 1234
+DEBUG_PIDFILE := $(BUILD)/qemu-debug.pid
+
 # Rebuild everything when the build settings change.
 BUILD_INPUTS := Makefile $(ARCH_DIR)/arch.mk
 
-.PHONY: all run test clean check-toolchain help
+.PHONY: all run test debug debug-stop clean check-toolchain help
 .SECONDEXPANSION:
 
 all: $(KERNEL)
@@ -126,10 +131,31 @@ test: $(TEST_KERNELS)
 	done; \
 	exit $$status
 
+# QEMU starts with the CPU stopped (-S) and its GDB server on a socket with
+# wait=on, so it prints "QEMU waiting for connection" once the server is
+# listening and runs nothing until a debugger attaches. Editors can wait for
+# that line, as .vscode/tasks.json does.
+debug: $(KERNEL)
+	@echo "Starting QEMU paused, with a GDB server on localhost:$(DEBUG_PORT)."
+	@echo "Attach with: lldb $(KERNEL) -o 'gdb-remote localhost:$(DEBUG_PORT)'"
+	$(QEMU) $(QEMU_FLAGS) $(QEMU_RUN_FLAGS) -S \
+		-chardev socket,id=gdb,host=localhost,port=$(DEBUG_PORT),server=on,wait=on -gdb chardev:gdb \
+		-pidfile $(DEBUG_PIDFILE) -kernel $(KERNEL)
+
+# Only kills the process in the pidfile if it's still a QEMU, in case the
+# file is stale and its number now belongs to something else.
+debug-stop:
+	@if [ -f $(DEBUG_PIDFILE) ] && pid=$$(cat $(DEBUG_PIDFILE)) && ps -p "$$pid" -o comm= | grep -q qemu; then \
+		kill "$$pid" && echo "Stopped QEMU ($$pid)."; \
+	else \
+		echo "No debug QEMU is running for $(ARCH)."; \
+	fi
+	@rm -f $(DEBUG_PIDFILE)
+
 clean:
 	rm -rf $(BUILD_ROOT)
 
 help:
-	@echo "make [all|run|test|clean] [ARCH=$(SUPPORTED_ARCHS)] [SUITES=$(SUITES)]"
+	@echo "make [all|run|test|debug|debug-stop|clean] [ARCH=$(SUPPORTED_ARCHS)] [SUITES=$(SUITES)]"
 
 -include $(C_OBJECTS:.o=.d) $(ASM_OBJECTS:.o=.d)

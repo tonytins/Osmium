@@ -1,7 +1,8 @@
 /*
- * Memory layout for QEMU's virt machine. RAM starts at 0x40000000, and QEMU
- * puts the device tree at the start of RAM when it loads an ELF kernel, so
- * the kernel starts 512 KiB in, at the same offset Linux uses.
+ * Memory layout for QEMU's virt machine. RAM starts at 0x40000000, and the
+ * kernel starts 512 KiB in, at the same offset Linux uses. QEMU doesn't put
+ * a device tree in RAM for an ELF kernel (checked by dumping RAM with QEMU
+ * 11.1), so nothing else is there yet.
  */
 ENTRY(_start)
 

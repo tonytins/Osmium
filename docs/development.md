@@ -1,0 +1,176 @@
+# Development
+
+How to set up, build, run, and debug Osmium. Testing has its own page,
+[testing.md](testing.md), and how the kernel works is in
+[architecture.md](architecture.md).
+
+## Setup
+
+You need three things, on macOS or Linux:
+
+- **A swift.org toolchain, Swift 6.4.3.** Xcode's toolchain won't do: only
+  the swift.org one ships the Embedded Swift library for bare-metal targets,
+  and the `clang` and `ld.lld` that match it. With
+  [swiftly](https://www.swift.org/install/), run `swiftly install 6.4.3`;
+  the repository's `.swift-version` makes swiftly pick it inside the
+  checkout.
+- **QEMU**, for both architectures. On macOS, `brew install qemu`. On
+  Debian or Ubuntu, `apt install qemu-system-arm qemu-system-x86`.
+- **GNU Make.**
+
+The Makefile finds `clang` and `ld.lld` next to the `swiftc` on your `PATH`.
+If that's the wrong toolchain, it stops with an error that says what's
+missing:
+
+```
+error: .../XcodeDefault.xctoolchain/usr/bin/ld.lld not found. The kernel needs a swift.org toolchain, which includes ld.lld.
+```
+
+## Building
+
+```sh
+make                       # build/aarch64/osmium.elf
+make ARCH=x86_64           # build/x86_64/osmium.elf
+make clean                 # remove build/
+```
+
+`ARCH` picks a folder under `Kernel/Arch/`; an unknown one lists the
+supported ones. The build has no warnings, and C warnings are errors.
+
+These variables change the build. Pass them on the command line, as in
+`make ARCH=x86_64`.
+
+| Variable | Default | Does |
+| --- | --- | --- |
+| `ARCH` | `aarch64` | Architecture to build and boot |
+| `BUILD_ROOT` | `build` | Where build output goes, such as a container's own disk |
+| `SWIFTC` | `swiftc` | Swift compiler; `clang` and `ld.lld` are found beside it |
+| `TOOLCHAIN_BIN` | from `SWIFTC` | Folder holding `clang` and `ld.lld`, to override the lookup |
+| `SWIFT` | `swift` | SwiftPM, for building `osmium-test` |
+| `SUITES` | every suite | Test suites `make test` runs |
+| `TEST_TIMEOUT` | `60` | Seconds before `osmium-test` stops a suite |
+| `TEST_RUNNER_FLAGS` | none | Extra options for `osmium-test`, such as `--format json` |
+| `DEBUG_PORT` | `1234` | Port for `make debug`'s GDB server |
+
+## Running
+
+```sh
+make run                   # aarch64
+make run ARCH=x86_64
+```
+
+QEMU runs with no display, and the kernel's serial port is your terminal.
+The kernel prints a banner and powers off, which ends QEMU with status 0.
+Ctrl-C quits early. The QEMU command and machine come from the
+architecture's `arch.mk`.
+
+```
+Osmium booting on x86_64 (QEMU q35)
+Kernel image 0x0000000000100000 to 0x0000000000118230 (97 KiB)
+Nothing left to do. Powering off.
+```
+
+## Debugging
+
+### In lldb
+
+`make debug` starts QEMU with the CPU stopped and a GDB server on
+`localhost:1234`. QEMU waits for a debugger before it starts, and says so:
+
+```
+Starting QEMU paused, with a GDB server on localhost:1234.
+Attach with: lldb build/aarch64/osmium.elf -o 'gdb-remote localhost:1234'
+qemu-system-aarch64: -chardev socket,...: info: QEMU waiting for connection on: disconnected:tcp:::1:1234,server=on
+```
+
+In another terminal, use the lldb from the same swift.org toolchain:
+
+```
+$ lldb build/aarch64/osmium.elf
+(lldb) gdb-remote localhost:1234
+(lldb) target modules load --file osmium.elf --slide 0
+(lldb) breakpoint set --name kmain
+(lldb) continue
+```
+
+- `target modules load --slide 0` is needed. Without it, lldb doesn't know
+  where the kernel is loaded, and breakpoints never trigger.
+- On aarch64, the first stop prints
+  `error: 0xffffffffffffffff can't be resolved`. lldb is trying to unwind
+  from the entry point, where there's no stack yet. It's harmless.
+- The kernel is built with `-Osize`, so frames are marked `[opt]`, and
+  some variables show as unavailable.
+- The kernel's serial output appears in the `make debug` terminal.
+
+`detach` lets the kernel run on; `kill` ends QEMU. `make debug-stop` stops
+the QEMU that `make debug` started, if it's still running.
+
+### In VS Code
+
+The repository has a launch configuration for each architecture,
+**Osmium: debug kernel (aarch64)** and **(x86_64)**. Each one runs
+`make debug` as a task, waits for QEMU's "waiting for connection" line,
+attaches with the commands above, and runs `make debug-stop` when the
+session ends. It needs:
+
+- the [LLDB DAP extension](https://marketplace.visualstudio.com/items?itemName=llvm-vs-code-extensions.lldb-dap),
+  which `.vscode/extensions.json` recommends;
+- the `lldb-dap` from the swift.org toolchain on your `PATH`.
+
+A `KERNEL PANIC:` line in the task's output shows up in the Problems panel.
+
+## Reading a panic
+
+When something goes wrong, the kernel prints a panic and stops:
+
+```
+KERNEL PANIC: Swift runtime trap: a precondition, overflow, or bounds check failed
+  at 0x0000000040081634
+  ESR_EL1 0x00000000f2000001
+```
+
+The first line says what happened. A Swift runtime trap is the most common
+cause: a failed `precondition`, an integer overflow, or an index out of
+range. `at` is the address of the instruction that was running. Turn it into
+a source line with `llvm-symbolizer`, from the same toolchain, and the kernel
+that panicked:
+
+```
+$ llvm-symbolizer --obj=build/aarch64/osmium.elf 0x0000000040081634
+Swift runtime failure: precondition failure
+/<compiler-generated>:0:0
+$e6Kernel5kmains5NeverOyF
+/Volumes/Finnick/Projects/Osmium/Kernel/Main/Kernel.swift:23:5
+```
+
+The other lines are the registers that describe the exception:
+
+| Architecture | Line | Means |
+| --- | --- | --- |
+| aarch64 | `ESR_EL1` | Exception syndrome; bits 31:26 are the exception class |
+| aarch64 | `FAR_EL1` | For an abort, the address the code tried to reach |
+| x86_64 | `vector` | Exception number, such as 6 (invalid opcode) or 14 (page fault) |
+| x86_64 | `error code` | What the CPU pushed with the exception, or 0 |
+| x86_64 | `CR2` | For a page fault, the address the code tried to reach |
+
+A panic halts the kernel, so QEMU keeps running until you quit it. In a test
+kernel, a panic stops QEMU instead.
+
+## Troubleshooting
+
+- **`Unsupported ARCH`**: the name has to match a folder in `Kernel/Arch/`.
+- **`has no Embedded Swift library for ...`**: `swiftc` on your `PATH` is
+  Xcode's, or a toolchain without Embedded Swift. Use the swift.org 6.4.3
+  toolchain, or point `SWIFTC` at it.
+- **`undefined symbol: posix_memalign`** (or `free`) at link time: kernel
+  code started allocating, through a class, `Array`, `String`, or string
+  interpolation. There's no heap yet.
+- **`cannot create PID file: Cannot lock pid file`** from `make debug`: a
+  `make debug` for the same architecture is still running. Run
+  `make debug-stop`.
+- **`Failed to find an available port: Address already in use`** from
+  `make debug`: something else holds the port, such as `make debug` for the
+  other architecture. Stop it, or pick another `DEBUG_PORT`. VS Code's
+  configurations expect 1234.
+- **`osmium-test: couldn't start QEMU`**: QEMU isn't installed, or isn't on
+  your `PATH`.

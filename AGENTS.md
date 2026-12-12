@@ -31,9 +31,10 @@ make run ARCH=x86_64
 make test                  # boot every kernel test suite on aarch64
 make test ARCH=x86_64
 swift test                 # host tool tests
+make debug                 # boot paused for lldb; see docs/development.md
 ```
 
-All four commands must pass, on both architectures, before a change is
+The first five must pass, on both architectures, before a change is
 done. Boot the kernel too when a change affects what it does: a passing
 suite doesn't show that the real kernel still boots.
 
@@ -102,10 +103,17 @@ features.
 
 Describe only what works today.
 
-- [README.md](README.md) when setup, commands, status, or limits change.
+- [README.md](README.md) when setup, commands, or status change.
+- [docs/development.md](docs/development.md) when setup, commands, Makefile
+  variables, or debugging change.
+- [docs/testing.md](docs/testing.md) when the harness, the protocol, the
+  runner, or CI change.
+- [docs/architecture.md](docs/architecture.md) when boot, memory layout,
+  exceptions, or the current limits change.
 - [Kernel/Arch/README.md](Kernel/Arch/README.md) when what an architecture
   provides changes.
-- This file when the layout or rules change.
+- This file when the layout or rules change, and [REVIEW.md](REVIEW.md)
+  when the checks a review should make change.
 
 State breaking changes, new dependencies, and anything you couldn't verify,
 such as real hardware, in the summary or commit message.

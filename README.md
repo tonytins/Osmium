@@ -13,17 +13,8 @@ Swift runtime trap such as a failed `precondition`, prints a kernel panic
 with the faulting address. Kernel test suites boot in QEMU and report their
 results, and CI runs them on every push and pull request.
 
-### Current limits
-
-- No heap, so no classes, `Array`, or `String` in the kernel yet.
-- No memory management. aarch64 runs with the MMU off, and x86_64 maps only
-  the first 1 GiB, one to one.
-- No interrupts, timers, or second core.
-- QEMU only: the serial ports, power-off, and memory layout are QEMU's
-  `virt` (aarch64) and `q35` (x86_64) machines. Nothing has run on real
-  hardware.
-- On x86_64, a fault with a bad stack pointer is a triple fault, which QEMU
-  ends without a message, until the kernel has IST stacks.
+There's no heap, memory management, interrupts, or second core yet. See
+[Current limits](docs/architecture.md#current-limits).
 
 ## Quick start
 
@@ -35,6 +26,7 @@ make run                   # build and boot on aarch64; the serial port is your 
 make run ARCH=x86_64
 make test                  # boot every kernel test suite and report
 make test ARCH=x86_64
+make debug                 # boot paused, waiting for lldb on port 1234
 swift test                 # host tool tests
 ```
 
@@ -56,36 +48,20 @@ PASS Traps: panicked as expected (Swift runtime trap)
 `SUITES=Formatting` runs some of them, and
 `TEST_RUNNER_FLAGS="--format json"` prints one JSON object per suite.
 
-### Reading a panic
+## Documentation
 
-```
-KERNEL PANIC: Swift runtime trap: a precondition, overflow, or bounds check failed
-  at 0x0000000040081590
-  ESR_EL1 0x00000000f2000001
-```
-
-`llvm-symbolizer`, from the same toolchain, turns the address after `at`
-into a source line, given the kernel that panicked:
-
-```sh
-llvm-symbolizer --obj=build/aarch64/osmium.elf <address>
-```
-
-## Layout
-
-- `Kernel/Core/`: portable Swift shared by every kernel.
-- `Kernel/Arch/<arch>/`: boot code, memory layout, and hardware access for
-  one architecture. [Kernel/Arch/README.md](Kernel/Arch/README.md) lists
-  what each one provides.
-- `Kernel/Main/`: the kernel's entry point.
-- `Kernel/Testing/` and `Kernel/Tests/`: the test harness and the suites.
-- `Kernel/Runtime/` and `Kernel/Bridge.h`: the C and assembly Swift needs.
-- `Sources/` and `Tests/`: `osmium-test`, the host tool that runs a suite
-  in QEMU, and its tests.
+- [Development](docs/development.md): setup, building, running, debugging
+  in lldb or VS Code, and reading a panic.
+- [Testing](docs/testing.md): kernel test suites, the test runner, the
+  serial protocol, and CI.
+- [Architecture](docs/architecture.md): how the kernel boots on each
+  architecture, how the code is laid out, and what's missing.
+- [Kernel/Arch/README.md](Kernel/Arch/README.md): what an architecture
+  provides.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Reviews follow [REVIEW.md](REVIEW.md).
 
 ## Credits
 

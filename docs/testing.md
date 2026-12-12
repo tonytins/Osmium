@@ -1,0 +1,201 @@
+# Testing
+
+Osmium's kernel tests run on the kernel itself, under QEMU, the way
+[Cosmos](https://github.com/CosmosOS/Cosmos) tests its kernels. Each suite
+is a small kernel of its own. It boots, runs its tests, reports each result
+on the serial port, and stops QEMU. A host tool, `osmium-test`, reads that
+output and decides whether the suite passed.
+
+The host tool has ordinary tests too, with Swift Testing.
+
+## Running the tests
+
+```sh
+make test                  # every suite, on aarch64
+make test ARCH=x86_64      # every suite, on x86_64
+make test SUITES=Formatting
+make test SUITES="Traps Faults"
+swift test                 # the host tool's tests
+```
+
+`make test` builds a kernel for each suite, builds `osmium-test`, and runs
+every suite even after one fails. It fails if any suite did.
+
+```
+PASS Faults: panicked as expected (Data abort)
+PASS Formatting: 5 of 5 tests passed
+PASS Runtime: 5 of 5 tests passed
+PASS Traps: panicked as expected (Swift runtime trap)
+```
+
+A failing suite shows what failed and the kernel's whole serial output:
+
+```
+FAIL Formatting: 4 of 5 tests passed
+  failed: decimal has no leading zeros: ten digits (got "1234567890")
+  serial output:
+  | SUITE START Formatting
+  | TEST PASS hex pads to 16 digits
+  | TEST PASS hex uses lowercase digits
+  | TEST PASS hex shows the full width
+  | TEST FAIL decimal has no leading zeros: ten digits (got "1234567890")
+  | TEST PASS decimal shows the largest value
+  | SUITE DONE 4/5
+```
+
+A suite that hangs is stopped after `TEST_TIMEOUT` seconds (60 by default)
+and fails.
+
+## Writing a suite
+
+A suite is a folder in `Kernel/Tests/` holding Swift files that define an
+`enum Suite`. The folder's name is the name `SUITES` takes. The Makefile
+finds new folders by itself.
+
+```swift
+// Kernel/Tests/Formatting/FormattingTests.swift
+enum Suite {
+    static let name: StaticString = "Formatting"
+
+    static func run(_ run: inout TestRun) {
+        run.test("hex pads to 16 digits") { context in
+            context.expect(hex(0), equals: "0x0000000000000000", "zero")
+        }
+        run.test("decimal has no leading zeros") { context in
+            context.expect(decimal(10), equals: "10", "two digits")
+        }
+    }
+
+    private static func hex(_ value: UInt) -> TextCapture {
+        var capture = TextCapture()
+        formatHex(value) { capture.append($0) }
+        return capture
+    }
+    // ...
+}
+```
+
+A suite is compiled with `Kernel/Core`, the architecture's folder, and the
+harness in `Kernel/Testing`, with `KERNEL_TESTS` defined. It isn't compiled
+with `Kernel/Main`, so it can't call the real kernel's `kmain`.
+
+The harness, in `Kernel/Testing/Testing.swift`:
+
+| API | Does |
+| --- | --- |
+| `run.test(_ name:, _ body:)` | Runs one test and reports it |
+| `context.expect(_ condition:, _ message:)` | Fails the test with `message` if `condition` is false |
+| `context.expect(_ capture:, equals:, _ message:)` | Fails the test if a `TextCapture` doesn't hold exactly the text given, and reports what it held |
+| `context.expectPanic(_ message:)` | Says the test will end the suite in a panic whose message starts with `message` |
+| `TextCapture` | Collects up to 32 bytes of output, such as a formatter's, to compare |
+
+A test reports only its first failure. Keep in mind:
+
+- **No heap.** Suites follow the kernel's rules: no classes, `Array`,
+  `String`, or string interpolation. Use `InlineArray` and `StaticString`.
+- **No colons in test names.** A colon ends the name in a `TEST FAIL`
+  line, so a test whose name has one fails with a message saying so.
+- **One panic per suite.** A panic ends the kernel. To test a panic or a
+  fault, give it a suite of its own, call `context.expectPanic` just
+  before the code that should panic, and make sure the compiler can't
+  remove that code. `Traps` and `Faults` are examples. The suite then
+  passes only if that panic happens.
+- **Name the architecture when it matters**, with `#if arch(arm64)`, as
+  `Faults` does for the fault each architecture reports.
+
+## The serial protocol
+
+A test kernel writes these lines, each ending in `\r\n`:
+
+| Line | Means |
+| --- | --- |
+| `SUITE START <suite>` | The suite started |
+| `TEST PASS <test>` | A test passed |
+| `TEST FAIL <test>: <message>` | A test failed |
+| `SUITE EXPECT PANIC <prefix>` | The suite will end in a panic starting with `<prefix>` |
+| `SUITE DONE <passed>/<total>` | Every test ran |
+| `KERNEL PANIC: <message>` | The kernel panicked; detail lines indented by two spaces follow |
+
+`osmium-test` ignores any other line. A suite passes when:
+
+- it started;
+- QEMU stopped before the timeout;
+- no test failed;
+- and either it expected a panic and got one with the right message, or it
+  expected none, ran at least one test, reached `SUITE DONE`, and the counts
+  there match the `TEST` lines.
+
+The rules are in `Sources/TestProtocol/SuiteReport.swift`.
+
+Test kernels stop QEMU when they finish, or when they panic, through
+`Platform.exitQEMU`: semihosting on aarch64, and the `isa-debug-exit`
+device on x86_64. `make test` adds the QEMU options for these from each
+`arch.mk`'s `QEMU_TEST_FLAGS`. QEMU's exit status only stops things
+promptly; on x86_64 it can't even be 0. The verdict always comes from the
+serial output.
+
+## osmium-test
+
+`make test` runs `osmium-test` once per suite. Run it yourself to try a
+single kernel, or other QEMU options:
+
+```sh
+swift build --product osmium-test
+$(swift build --show-bin-path)/osmium-test --timeout 30 -- \
+    qemu-system-aarch64 -M virt -cpu cortex-a72 -m 128M \
+    -semihosting-config enable=on,target=native \
+    -display none -serial stdio -no-reboot \
+    -kernel build/aarch64/tests/Formatting.elf
+```
+
+| Option | Does |
+| --- | --- |
+| `--timeout <seconds>` | Stop QEMU and fail the suite after this long (default 60) |
+| `--format text` or `json` | Report for people, or as one JSON object per suite |
+| `--show-output` | Show the serial output even when the suite passes |
+
+It exits 0 when the suite passed, 1 when it failed, 2 when QEMU couldn't
+start, and 64 for a wrong command line.
+
+With `--format json` (in `make test`, `TEST_RUNNER_FLAGS="--format json"`),
+each suite is one line of JSON. Shown formatted:
+
+```json
+{
+    "output": "SUITE START Traps\r\nSUITE EXPECT PANIC Swift runtime trap\r\nKERNEL PANIC: Swift runtime trap: a precondition, overflow, or bounds check failed\r\n  at 0x000000004008168c\r\n  ESR_EL1 0x00000000f2000001\r\n",
+    "passed": true,
+    "report": {
+        "expectedPanic": "Swift runtime trap",
+        "panic": {
+            "details": [
+                "at 0x000000004008168c",
+                "ESR_EL1 0x00000000f2000001"
+            ],
+            "message": "Swift runtime trap: a precondition, overflow, or bounds check failed"
+        },
+        "problems": [],
+        "suite": "Traps",
+        "tests": []
+    }
+}
+```
+
+A field with no value, such as `done` for a suite that panicked, is left
+out.
+
+## Host tests
+
+`swift test` runs the Swift Testing tests in `Tests/TestProtocolTests`,
+which feed serial output to the parser: output recorded from real kernels,
+and variations that should fail. When a kernel's output changes in a way
+the parser should notice, record the new output there.
+
+## CI
+
+`.github/workflows/kernel.yml` runs on every push to `main`, on pull
+requests, and by hand. On Ubuntu 24.04 with the `swift:6.4.3-noble` image
+and QEMU from apt, it runs:
+
+- `swift build` and `swift test`, once;
+- for each of aarch64 and x86_64: `make`, a boot with `make run` that must
+  reach "Powering off", and `make test`.

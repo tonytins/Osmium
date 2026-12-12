@@ -11,7 +11,7 @@
         "pattern": { "regexp": "^KERNEL PANIC: (.*)$", "message": 1 },
         "background": {
           "beginsPattern": "^Starting QEMU paused",
-          "endsPattern": "^QEMU is paused"
+          "endsPattern": "QEMU waiting for connection"
         }
       }
     },
@@ -31,7 +31,7 @@
         "pattern": { "regexp": "^KERNEL PANIC: (.*)$", "message": 1 },
         "background": {
           "beginsPattern": "^Starting QEMU paused",
-          "endsPattern": "^QEMU is paused"
+          "endsPattern": "QEMU waiting for connection"
         }
       }
     },
