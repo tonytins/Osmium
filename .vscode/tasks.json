@@ -1,0 +1,45 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Osmium: start debug QEMU (aarch64)",
+      "type": "shell",
+      "command": "make debug ARCH=aarch64",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "osmium",
+        "pattern": { "regexp": "^KERNEL PANIC: (.*)$", "message": 1 },
+        "background": {
+          "beginsPattern": "^Starting QEMU paused",
+          "endsPattern": "^QEMU is paused"
+        }
+      }
+    },
+    {
+      "label": "Osmium: stop debug QEMU (aarch64)",
+      "type": "shell",
+      "command": "make debug-stop ARCH=aarch64",
+      "problemMatcher": []
+    },
+    {
+      "label": "Osmium: start debug QEMU (x86_64)",
+      "type": "shell",
+      "command": "make debug ARCH=x86_64",
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "osmium",
+        "pattern": { "regexp": "^KERNEL PANIC: (.*)$", "message": 1 },
+        "background": {
+          "beginsPattern": "^Starting QEMU paused",
+          "endsPattern": "^QEMU is paused"
+        }
+      }
+    },
+    {
+      "label": "Osmium: stop debug QEMU (x86_64)",
+      "type": "shell",
+      "command": "make debug-stop ARCH=x86_64",
+      "problemMatcher": []
+    }
+  ]
+}

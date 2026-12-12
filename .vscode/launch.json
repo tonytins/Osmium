@@ -1,0 +1,32 @@
+{
+  // Attaches lldb-dap to QEMU's GDB server, which `make debug` starts.
+  // Needs the LLDB DAP extension (llvm-vs-code-extensions.lldb-dap) and the
+  // lldb-dap from a swift.org toolchain on PATH.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Osmium: debug kernel (aarch64)",
+      "type": "lldb-dap",
+      "request": "attach",
+      "preLaunchTask": "Osmium: start debug QEMU (aarch64)",
+      "postDebugTask": "Osmium: stop debug QEMU (aarch64)",
+      "attachCommands": [
+        "target create ${workspaceFolder}/build/aarch64/osmium.elf",
+        "gdb-remote localhost:1234",
+        "target modules load --file osmium.elf --slide 0"
+      ]
+    },
+    {
+      "name": "Osmium: debug kernel (x86_64)",
+      "type": "lldb-dap",
+      "request": "attach",
+      "preLaunchTask": "Osmium: start debug QEMU (x86_64)",
+      "postDebugTask": "Osmium: stop debug QEMU (x86_64)",
+      "attachCommands": [
+        "target create ${workspaceFolder}/build/x86_64/osmium.elf",
+        "gdb-remote localhost:1234",
+        "target modules load --file osmium.elf --slide 0"
+      ]
+    }
+  ]
+}

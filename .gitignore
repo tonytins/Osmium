@@ -1,0 +1,16 @@
+# macOS
+.DS_Store
+
+# SwiftPM (host tools)
+.build/
+.swiftpm/
+
+# Kernel build output from the Makefile
+build/
+
+# Personal notes and machine-specific files
+*.local
+*.local.*
+
+# DocC site built by .github/workflows/docs.yml
+site/
