@@ -35,7 +35,7 @@ choosing the folder is the choice of architecture.
   | --- | --- |
   | `static let architecture: StaticString` | Name shown at boot, such as `aarch64` |
   | `static let machine: StaticString` | Machine shown at boot, such as `QEMU virt` |
-  | `static let mappedMemory: Range<UInt>` | The physical memory the kernel can reach without faulting |
+  | `static let mappedMemory: Range<UInt>` | The RAM the kernel maps, which it can reach without faulting; RAM outside it isn't used |
   | `static func start(bootArgument: UInt) -> BootMemory` | Panics if the CPU isn't in the state the kernel expects, reads what the boot loader passed, and returns the RAM it reported and what's reserved in it, including the boot loader's own data |
   | `static func write(_ byte: UInt8)` | Writes one byte to the serial port |
   | `static func powerOff() -> Never` | Turns the machine off |

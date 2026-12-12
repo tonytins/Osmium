@@ -41,7 +41,6 @@ Some flags matter more than they look:
 | `-Xfrontend -function-sections`, `--gc-sections` | The linker drops code nothing calls, including the Unicode tables a kernel doesn't use |
 | `-Xcc -ffreestanding` | Keeps the C importer from reading the host's headers, such as the macOS SDK's or glibc's `stdint.h` |
 | `-Xfrontend -disable-stack-protector` | There's no stack protector runtime to call |
-| `-Xcc -mstrict-align` (aarch64) | The MMU is off, so all memory is Device memory, where an unaligned access faults |
 | `-Xcc -mno-red-zone` (x86_64) | An exception pushes onto the current stack, over the 128 bytes below the stack pointer that the ABI otherwise lets code use |
 | `-Osize -g` | Small code, with debug info for lldb and `llvm-symbolizer` |
 | `-D KERNEL_TESTS` | Test kernels only: a panic stops QEMU instead of halting |
@@ -68,15 +67,29 @@ at `0x40000000` puts the device tree's address in `x0`, zeroes `x1` to
    On `virt`, they start powered off anyway.
 3. The kernel isn't position independent, so it compares where it's running
    (`adr`) with its link address. If they differ, it writes a panic message
-   to the UART from assembly and stops.
+   to the UART from assembly and stops. It does the same if the CPU can't
+   use 4 KiB pages (`ID_AA64MMFR0_EL1.TGran4`).
 4. FP and SIMD are allowed at EL1 (`CPACR_EL1.FPEN`), since both compilers
    use SIMD registers for copies.
 5. The stack pointer is set, `VBAR_EL1` points at the exception vectors,
    and `.bss` is zeroed.
-6. `kmain` runs with the device tree's address. It prints the banner, then
+6. The MMU and caches go on, before any Swift or C runs: compiled code may
+   make unaligned accesses, which fault with the MMU off, when all memory
+   is Device memory. The boot map is one level 1 table in `.bss`, with
+   39-bit addresses and 4 KiB pages, mapping two 1 GiB blocks one to one:
+   - `0` to `0x40000000` as Device-nGnRE memory that can't hold code. QEMU
+     `virt` puts its devices there, the UART at `0x09000000` among them.
+   - `0x40000000` to `0x80000000`, the first 1 GiB of RAM, as normal
+     write-back cached memory. It holds the kernel and the device tree.
+
+   `Boot.S` invalidates the data cache over `.bss` and the stacks first,
+   since it wrote them with the caches off.
+7. `kmain` runs with the device tree's address. It prints the banner, then
    `Platform.start(bootArgument:)` panics unless the CPU is at EL1, which
    it isn't if QEMU emulates EL2 (`virtualization=on`), and reads the
-   device tree.
+   device tree. The tree must be inside the RAM the boot map covers and
+   the console's UART inside its device memory, or the boot stops with
+   `Can't read the device tree.` and the reason.
 
 The device tree reader in `Kernel/Core/DeviceTree.swift` checks the header,
 accepts format version 17, and checks every offset and length before
@@ -157,9 +170,9 @@ loader reported, and the reservations within it. `findUsableMemory` in
 `Kernel/Core/MemoryMap.swift` works out what's left:
 
 1. Each RAM range is cut to `Platform.mappedMemory`, the memory the kernel
-   can reach: the first 1 GiB on x86_64, which is all Boot.S maps, and all
-   of it on aarch64, where the MMU is off. With 4 GiB on x86_64, only the
-   part below 1 GiB is usable.
+   can reach: what each `Boot.S` maps, the first 1 GiB of the address
+   space on x86_64 and the first 1 GiB of RAM on aarch64. Memory beyond
+   it, such as with `-m 4G`, isn't usable yet.
 2. It shrinks to whole 4 KiB pages.
 3. The kernel image and every reservation are taken out, each grown to
    whole pages.
@@ -170,7 +183,7 @@ The kernel prints all three at boot. On aarch64 with 128 MiB:
 Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
 Reserved 0x0000000044000000 to 0x0000000044100000 (1 MiB): device tree
 Usable 0x0000000040000000 to 0x0000000040080000 (512 KiB)
-Usable 0x000000004009a000 to 0x0000000044000000 (64920 KiB)
+Usable 0x000000004009c000 to 0x0000000044000000 (64912 KiB)
 Usable 0x0000000044100000 to 0x0000000048000000 (63 MiB)
 ```
 
@@ -186,8 +199,8 @@ than losing some of it.
 | Boot loader's data | Device tree at `0x44000000` with 128 MiB of RAM | `start_info` at `0x1580`, its memory map at `0x15c8` |
 | Stack | 64 KiB, after `.bss` | 64 KiB, after `.bss` |
 | Exception stack | 16 KiB, after the stack | 16 KiB, after the stack |
-| Page tables | None; the MMU is off | 12 KiB in `.bss`, mapping 1 GiB |
-| Image size, with stacks | 103 KiB | 106 KiB |
+| Page tables | 4 KiB in `.bss`, mapping 2 GiB | 12 KiB in `.bss`, mapping 1 GiB |
+| Image size, with stacks | 109 KiB | 106 KiB |
 
 ### The page allocator
 
@@ -266,9 +279,11 @@ stops QEMU instead of halting.
 
 ## Current limits
 
-- **No memory management.** aarch64 runs with the MMU off; x86_64 maps only
-  the first 1 GiB, one to one. Nothing guards the end of a stack, so a
-  stack overflow goes unnoticed.
+- **Only a boot map.** Each architecture maps 1 GiB of RAM one to one, set
+  up once in `Boot.S`: x86_64 the first 1 GiB of the address space, and
+  aarch64 the first 1 GiB of RAM, with devices below it. RAM beyond that
+  is left unused. Nothing guards the end of a stack, so a stack overflow
+  goes unnoticed.
 - **No interrupts, timers, or second core.** Interrupts stay masked, and
   only the first core runs.
 - **QEMU only.** The power-off methods, x86_64's COM1, and the load
@@ -280,9 +295,6 @@ stops QEMU instead of halting.
 - **Hashing isn't seeded randomly.** `arc4random_buf` returns the same
   bytes every boot, so `Dictionary` and `Set` are open to hash flooding if
   they ever hold untrusted input.
-- **aarch64 atomics with the MMU off.** Swift counts references with
-  `ldxr` and `stxr`, which Arm doesn't promise to work on Device memory,
-  where everything is until the MMU is on. QEMU runs them.
 - **The device tree reader reads little.** It takes the memory, the
   reservations, and the console. The console must be a PL011 that's a child
   of the root, named by a full path, and `/reserved-memory` can't use

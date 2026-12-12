@@ -5,14 +5,15 @@ enum Suite {
 
     static func run(_ run: inout TestRun) {
         run.test("too many usable ranges panics") { context in
-            // Within the first 1 GiB, which both architectures reach, and
-            // away from the kernel. A hole in each MiB makes 17 ranges.
+            // 128 MiB into the memory the kernel reaches, away from the
+            // kernel. A hole in each MiB makes 17 ranges.
             let mebibyte: UInt = 0x10_0000
+            let start = Platform.mappedMemory.lowerBound + 128 * mebibyte
             var ram = MemoryMap()
-            _ = ram.append(MemoryRange(start: 0x2000_0000, size: 16 * mebibyte))
+            _ = ram.append(MemoryRange(start: start, size: 16 * mebibyte))
             var reserved = ReservationList()
             for index in 0..<16 {
-                _ = reserved.append(MemoryRange(start: 0x2000_0000 + UInt(index) * mebibyte + 0x1000, size: 0x1000), "a hole")
+                _ = reserved.append(MemoryRange(start: start + UInt(index) * mebibyte + 0x1000, size: 0x1000), "a hole")
             }
             context.expectPanic("The usable memory splits into more than 16 ranges.")
             _ = findUsableMemory(BootMemory(ram: ram, reserved: reserved))

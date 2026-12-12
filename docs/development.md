@@ -203,7 +203,9 @@ kernel, a panic stops QEMU instead.
 - **`KERNEL PANIC: Can't read the device tree.`** on aarch64: the next line
   says why. `The boot loader passed no device tree.` means QEMU was given
   `osmium.elf` rather than `osmium.bin`; QEMU only passes a device tree to
-  an Image.
+  an Image. `It isn't inside the memory the kernel maps at boot.` means
+  the boot loader put the tree beyond the first 1 GiB of RAM, which is
+  all the boot map in `Boot.S` covers.
 - **`KERNEL PANIC: Osmium was loaded at the wrong address.`** on aarch64:
   the loader didn't put the Image 512 KiB into RAM at `0x40080000`, where
   it was linked to run.

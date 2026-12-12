@@ -34,12 +34,17 @@ struct DeviceTree {
     private let reservationBlock: Int
 
     /// Reads the device tree at `address`, where a boot loader put it.
-    init(address: UInt) throws(DeviceTreeError) {
+    /// `readable` is the memory the kernel can read without faulting; a
+    /// tree that isn't wholly inside it is refused before it's read.
+    init(address: UInt, readable: Range<UInt>) throws(DeviceTreeError) {
         guard address != 0 else {
             throw .missing
         }
         guard address % 8 == 0 else {
             throw .misaligned
+        }
+        guard Self.fits(address, count: UInt(Self.headerSize), in: readable) else {
+            throw .outOfReach
         }
         let header = UnsafeRawBufferPointer(start: UnsafeRawPointer(bitPattern: address), count: Self.headerSize)
         guard Self.read32(header, at: 0) == Self.magic else {
@@ -49,7 +54,16 @@ struct DeviceTree {
         guard totalSize <= Self.maximumSize else {
             throw .tooLarge
         }
+        guard Self.fits(address, count: UInt(totalSize), in: readable) else {
+            throw .outOfReach
+        }
         try self.init(UnsafeRawBufferPointer(start: UnsafeRawPointer(bitPattern: address), count: totalSize))
+    }
+
+    /// Whether `count` bytes from `address` lie inside `range`, without
+    /// overflowing.
+    fileprivate static func fits(_ address: UInt, count: UInt, in range: Range<UInt>) -> Bool {
+        address >= range.lowerBound && address < range.upperBound && count <= range.upperBound - address
     }
 
     /// Reads the device tree in `blob`, which may be longer than the tree.
@@ -511,6 +525,8 @@ enum DeviceTreeError: Error, Equatable {
     case consoleNotCompatible
     case unsupportedReservedMemory
     case tooManyReservations
+    case outOfReach
+    case consoleOutOfReach
 
     var message: StaticString {
         switch self {
@@ -533,6 +549,8 @@ enum DeviceTreeError: Error, Equatable {
         case .consoleNotCompatible: "The stdout-path device isn't one Osmium has a driver for."
         case .unsupportedReservedMemory: "/reserved-memory has a non-empty ranges, which Osmium doesn't translate."
         case .tooManyReservations: "It reserves more than 16 ranges, counting itself."
+        case .outOfReach: "It isn't inside the memory the kernel maps at boot."
+        case .consoleOutOfReach: "The console's registers aren't inside the device memory the kernel maps at boot."
         }
     }
 }
@@ -544,18 +562,36 @@ struct MachineDescription {
     let consoleAddress: UInt
 }
 
+/// What the boot needs from a device tree, and where the kernel can reach.
+struct MachineRequirements {
+    /// The `compatible` string of the only UART the kernel can drive.
+    let console: StaticString
+    /// The memory the kernel can read the tree from.
+    let readable: Range<UInt>
+    /// The device memory the console's registers must be inside.
+    let devices: Range<UInt>
+}
+
 /// Reads the memory, what's reserved, and the console from the device tree
-/// at `address`, and panics, saying why, if it can't. `console` is the
-/// `compatible` string of the only UART the caller can drive.
-func describeMachine(deviceTreeAt address: UInt, console compatible: StaticString) -> MachineDescription {
+/// at `address`.
+func readMachine(deviceTreeAt address: UInt, _ requirements: MachineRequirements) throws(DeviceTreeError) -> MachineDescription {
+    let tree = try DeviceTree(address: address, readable: requirements.readable)
+    let console = try tree.console()
+    guard console.isCompatible(with: requirements.console) else {
+        throw .consoleNotCompatible
+    }
+    guard console.size > 0, DeviceTree.fits(console.address, count: console.size, in: requirements.devices) else {
+        throw .consoleOutOfReach
+    }
+    let memory = BootMemory(ram: try tree.memory(), reserved: try tree.reservations())
+    return MachineDescription(memory: memory, consoleAddress: console.address)
+}
+
+/// Reads the machine as `readMachine` does, and panics, saying why, if it
+/// can't.
+func describeMachine(deviceTreeAt address: UInt, _ requirements: MachineRequirements) -> MachineDescription {
     do throws(DeviceTreeError) {
-        let tree = try DeviceTree(address: address)
-        let console = try tree.console()
-        guard console.isCompatible(with: compatible) else {
-            throw .consoleNotCompatible
-        }
-        let memory = BootMemory(ram: try tree.memory(), reserved: try tree.reservations())
-        return MachineDescription(memory: memory, consoleAddress: console.address)
+        return try readMachine(deviceTreeAt: address, requirements)
     } catch {
         panic("Can't read the device tree.") {
             Console.write("  ")

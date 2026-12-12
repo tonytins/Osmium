@@ -47,6 +47,9 @@ SECTIONS
        free for the kernel, .bss and stacks included. */
     __kernel_size = __kernel_end - __kernel_start;
 
+    /* The boot map in Boot.S maps only the first 1 GiB of RAM as memory. */
+    ASSERT(__kernel_end <= 0x80000000, "The kernel doesn't fit in the first 1 GiB of RAM, which Boot.S maps.")
+
     /DISCARD/ : {
         *(.comment)
         *(.swift_modhash)

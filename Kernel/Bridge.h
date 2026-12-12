@@ -77,6 +77,7 @@ static inline size_t fixture_scratch_size(void) {
 
 #if defined(__aarch64__)
 uint64_t arch_current_el(void);
+uint64_t arch_system_control(void);
 void arch_psci_system_off(void);
 void arch_semihosting_exit(uint64_t status);
 _Noreturn void arch_halt(void);

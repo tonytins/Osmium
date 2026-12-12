@@ -93,7 +93,7 @@ know how much memory it had. Linux's `Image` format gets one.
 
 **0.2.3xx, paging**
 
-- [ ] aarch64 turns its MMU and caches on, and drops `-mstrict-align`.
+- [x] aarch64 turns its MMU and caches on, and drops `-mstrict-align`.
 - [ ] x86_64 maps memory beyond the first 1 GiB, including the APIC.
 - [ ] Guard pages under every stack, so an overflow faults rather than
   writing over what's below it.
@@ -157,10 +157,6 @@ Worth doing someday, in no order, and not yet given a release.
   real hardware writes paths, aliases, and buses it refuses today.
 - The heap will be the first use of Embedded Swift's allocation hooks on
   bare metal here; a bug in the allocator lands in every class and array.
-- Swift counts references with exclusive loads and stores (`ldxr` and
-  `stxr`) on aarch64. With the MMU off, all memory is Device memory, where
-  Arm doesn't promise those work. QEMU runs them; real hardware may not
-  until paging turns the MMU on in 0.2.3xx.
 - QEMU's version differs between machines: 11.1 on macOS, 8.2 on Ubuntu
   24.04 and CI. Behaviour tested on one isn't guaranteed on the other.
 
@@ -168,6 +164,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-12 | minor | 0.2.3xx begins, with `GitVersion.txt` at `0.2.300`: map all RAM from the memory map on both architectures, with the page tables in a fixed pool, then IST stacks on x86_64, then guard pages. aarch64 now turns its MMU and caches on in `Boot.S`, mapping its devices and the first 1 GiB of RAM, and drops `-mstrict-align`, which retires the risk of exclusive loads and stores on Device memory. |
 | 2026-12-12 | minor | The heap lands: `posix_memalign` and `free` with blocks of 16 to 1024 bytes and whole pages beyond, the Unicode tables for `String`, and a fixed hash seed. The kernel can use classes, `Array`, `String`, and `Dictionary`. 0.2.2xx, the heap, is complete. |
 | 2026-12-12 | minor | The page allocator lands: runs of whole pages from the usable memory, one byte of state per page, and a panic for freeing what isn't allocated. |
 | 2026-12-12 | minor | 0.2.2xx begins, with `GitVersion.txt` at `0.2.200`: a page allocator, then `posix_memalign` and `free` with blocks of power-of-two sizes, a fixed hash seed for `Dictionary` and `Set`, and the aarch64 atomics risk accepted until paging. Both readers now report reserved memory, and the kernel prints the whole pages it could hand out. |

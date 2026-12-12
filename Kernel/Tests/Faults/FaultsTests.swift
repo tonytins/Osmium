@@ -6,8 +6,8 @@ enum Suite {
     static func run(_ run: inout TestRun) {
         run.test("reading a missing address panics") { context in
             #if arch(arm64)
-            // Beyond the physical address range, with the MMU off.
-            let address: UInt = 0xFFFF_0000_0000_0000
+            // At 4 GiB, which the boot map leaves unmapped.
+            let address: UInt = 0x1_0000_0000
             context.expectPanic("Data abort")
             #else
             // Above the 1 GiB that Boot.S maps.

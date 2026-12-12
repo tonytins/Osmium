@@ -36,10 +36,42 @@ enum Suite {
             context.expect(!console.isCompatible(with: "ns16550a"), "another UART")
         }
         run.test("reads a device tree from its address") { context in
-            let tree = try? DeviceTree(address: fixture_virt_dtb_address())
+            let tree = try? DeviceTree(address: fixture_virt_dtb_address(), readable: everything)
             context.expect(tree != nil, "the fixture reads from its address")
             context.expect(error(atAddress: 0) == .missing, "address zero is no device tree")
             context.expect(error(atAddress: fixture_virt_dtb_address() + 4) == .misaligned, "unaligned address")
+        }
+        run.test("refuses a tree outside the memory it can read") { context in
+            let start = fixture_virt_dtb_address()
+            let size = UInt(fixture_virt_dtb_size())
+            context.expect(error(atAddress: start, readable: 0..<start) == .outOfReach, "the tree is above it")
+            context.expect(error(atAddress: start, readable: start..<start + 8) == .outOfReach, "the header runs past it")
+            context.expect(
+                error(atAddress: start, readable: start..<start + size - 1) == .outOfReach,
+                "the last byte is past it",
+            )
+            context.expect(error(atAddress: start, readable: start..<start + size) == nil, "the tree just fits")
+        }
+        run.test("refuses a console outside device memory") { context in
+            let virt = fixture_virt_dtb_address()
+            // QEMU's PL011 is 4 KiB at 0x09000000.
+            let requirements = { (devices: Range<UInt>) in
+                MachineRequirements(console: "arm,pl011", readable: everything, devices: devices)
+            }
+            context.expect(
+                machineError(virt, requirements(0..<0x0900_0000)) == .consoleOutOfReach,
+                "the console is above device memory",
+            )
+            context.expect(
+                machineError(virt, requirements(0..<0x0900_0FFF)) == .consoleOutOfReach,
+                "the console's last byte is past it",
+            )
+            context.expect(machineError(virt, requirements(0..<0x0900_1000)) == nil, "the console just fits")
+            context.expect(
+                machineError(virt, MachineRequirements(console: "ns16550a", readable: everything, devices: everything))
+                    == .consoleNotCompatible,
+                "a UART the kernel can't drive",
+            )
         }
         run.test("a range can end at the top of the address space") { context in
             // The largest end a MemoryRange can hold is UInt.max itself.
@@ -241,9 +273,21 @@ enum Suite {
         }
     }
 
-    private static func error(atAddress address: UInt) -> DeviceTreeError? {
+    /// The whole address space, for tests that aren't about reach.
+    private static let everything: Range<UInt> = 0..<UInt.max
+
+    private static func error(atAddress address: UInt, readable: Range<UInt> = everything) -> DeviceTreeError? {
         do throws(DeviceTreeError) {
-            _ = try DeviceTree(address: address)
+            _ = try DeviceTree(address: address, readable: readable)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    private static func machineError(_ address: UInt, _ requirements: MachineRequirements) -> DeviceTreeError? {
+        do throws(DeviceTreeError) {
+            _ = try readMachine(deviceTreeAt: address, requirements)
             return nil
         } catch {
             return error

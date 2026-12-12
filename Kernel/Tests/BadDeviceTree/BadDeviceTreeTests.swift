@@ -7,7 +7,10 @@ enum Suite {
         run.test("an unreadable device tree panics") { context in
             // The scratch buffer is zeroed .bss, so it has no magic number.
             context.expectPanic("Can't read the device tree.")
-            _ = describeMachine(deviceTreeAt: fixture_scratch_address(), console: "arm,pl011")
+            _ = describeMachine(
+                deviceTreeAt: fixture_scratch_address(),
+                MachineRequirements(console: "arm,pl011", readable: 0..<UInt.max, devices: 0..<UInt.max),
+            )
         }
     }
 }

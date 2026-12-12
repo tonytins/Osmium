@@ -5,9 +5,38 @@
 // header below. It loads the Image at the start of RAM plus text_offset,
 // puts a device tree in RAM, and jumps to the first byte at EL1 with the
 // MMU and caches off, the device tree's address in x0, and x1 to x3 zero.
-// On QEMU's virt machine, cores other than the first start powered off, but
-// park any that arrive anyway so a different firmware can't run two copies
-// of the kernel.
+// primary_entry builds the boot map and turns the MMU and caches on before
+// any Swift or C runs, since compiled code may make unaligned accesses,
+// which fault with the MMU off. On QEMU's virt machine, cores other than
+// the first start powered off, but park any that arrive anyway so a
+// different firmware can't run two copies of the kernel.
+
+// Memory attributes (MAIR_EL1, Arm ARM D19.2.97). Index 0 is Device-nGnRE
+// (0x04), for device registers. Index 1 is Normal memory, inner and outer
+// write-back with read and write allocation (0xFF).
+    .equ    MAIR_VALUE, (0x04 << 0) | (0xFF << 8)
+
+// TCR_EL1 (Arm ARM D19.2.139): T0SZ (bits 5:0) of 25 gives 39-bit
+// addresses, so translation starts at level 1. IRGN0 and ORGN0 (bits 9:8
+// and 11:10) of 0b01 make table walks write-back cached, and SH0 (bits
+// 13:12) of 0b11 inner shareable. TG0 (bits 15:14) of 0b00 is the 4 KiB
+// granule. EPD1 (bit 23) turns off walks through TTBR1_EL1, which the
+// kernel doesn't use, and TG1 (bits 31:30) still needs a valid granule,
+// 0b10 for 4 KiB. primary_entry fills in IPS.
+    .equ    TCR_VALUE, 25 | (1 << 8) | (1 << 10) | (3 << 12) | (1 << 23) | (2 << 30)
+
+// Level 1 block descriptors (Arm ARM D8.3.1): bits 1:0 = 0b01 is a block,
+// AttrIndx (bits 4:2) picks a MAIR_EL1 index, AP (bits 7:6) = 0b00 is
+// read and write at EL1 only, SH (bits 9:8) = 0b11 is inner shareable, AF
+// (bit 10) is the access flag, which faults when clear, and PXN and UXN
+// (bits 53 and 54) forbid running code from the block.
+    .equ    BLOCK_DESCRIPTOR, 0b01
+    .equ    ACCESS_FLAG, 1 << 10
+    .equ    INNER_SHAREABLE, 3 << 8
+    .equ    PRIVILEGED_NO_EXECUTE, 1 << 53
+    .equ    UNPRIVILEGED_NO_EXECUTE, 1 << 54
+    .equ    BOOT_DEVICE_BLOCK, 0x00000000 | BLOCK_DESCRIPTOR | (0 << 2) | ACCESS_FLAG | PRIVILEGED_NO_EXECUTE | UNPRIVILEGED_NO_EXECUTE
+    .equ    BOOT_RAM_BLOCK, 0x40000000 | BLOCK_DESCRIPTOR | (1 << 2) | INNER_SHAREABLE | ACCESS_FLAG | UNPRIVILEGED_NO_EXECUTE
 
     .section .text.boot, "ax"
     .global _start
@@ -36,7 +65,16 @@ primary_entry:
     adr     x0, _start
     ldr     x1, =_start
     cmp     x0, x1
-    b.ne    wrong_address
+    adr     x2, wrong_address_message
+    b.ne    boot_panic
+
+    // The boot map uses the 4 KiB granule. ID_AA64MMFR0_EL1.TGran4, bits
+    // 31:28, is 0b1111 when the CPU doesn't have it (Arm ARM D19.2.64).
+    mrs     x0, id_aa64mmfr0_el1
+    ubfx    x0, x0, #28, #4
+    cmp     x0, #0xf
+    adr     x2, no_4k_granule_message
+    b.eq    boot_panic
 
     // Allow FP and SIMD at EL1 (CPACR_EL1.FPEN, bits 21:20 = 0b11). Swift and
     // clang use SIMD registers for copies, which trap without this.
@@ -51,6 +89,8 @@ primary_entry:
     msr     vbar_el1, x0
     isb
 
+    // Zero .bss, which holds the boot map. Stores are 8-byte aligned, so
+    // they don't fault with the MMU off.
     ldr     x0, =__bss_start
     ldr     x1, =__bss_end
 1:  cmp     x0, x1
@@ -58,15 +98,79 @@ primary_entry:
     str     xzr, [x0], #8
     b       1b
 
-2:  mov     x0, x19
+    // The boot map: one level 1 table of 1 GiB blocks, identity-mapped.
+    // Block 0 is device memory, holding QEMU virt's UART, GIC, and other
+    // devices. Block 1 is the first 1 GiB of RAM, holding the kernel and
+    // the device tree. Platform.mappedMemory describes the same map.
+2:  ldr     x0, =boot_level1_table
+    ldr     x1, =BOOT_DEVICE_BLOCK
+    str     x1, [x0]
+    ldr     x1, =BOOT_RAM_BLOCK
+    str     x1, [x0, #8]
+
+    // .bss and the stacks were written with the caches off. Invalidate any
+    // stale lines a boot loader left for them, so turning the caches on
+    // doesn't bring old data back. The line size is 4 << CTR_EL0.DminLine
+    // (bits 19:16) bytes (Arm ARM D19.2.34). The image itself was cleaned
+    // by the boot loader, as Linux's booting.rst requires.
+    mrs     x2, ctr_el0
+    ubfx    x2, x2, #16, #4
+    mov     x3, #4
+    lsl     x3, x3, x2
+    sub     x4, x3, #1
+    ldr     x0, =__bss_start
+    bic     x0, x0, x4
+    ldr     x1, =__kernel_end
+3:  dc      ivac, x0
+    add     x0, x0, x3
+    cmp     x0, x1
+    b.lo    3b
+    dsb     sy
+
+    ldr     x0, =MAIR_VALUE
+    msr     mair_el1, x0
+
+    // TCR_EL1.IPS, bits 34:32, from ID_AA64MMFR0_EL1.PARange, bits 3:0,
+    // capped at 0b101 (48 bits): 52 bits needs a TCR_EL1.DS this map
+    // doesn't use.
+    ldr     x0, =TCR_VALUE
+    mrs     x1, id_aa64mmfr0_el1
+    and     x1, x1, #0xf
+    mov     x2, #5
+    cmp     x1, x2
+    csel    x1, x1, x2, ls
+    bfi     x0, x1, #32, #3
+    msr     tcr_el1, x0
+
+    ldr     x0, =boot_level1_table
+    msr     ttbr0_el1, x0
+    isb
+    tlbi    vmalle1
+    dsb     nsh
+    isb
+
+    // SCTLR_EL1 (Arm ARM D19.2.118): M (bit 0) turns the MMU on, C (bit 2)
+    // the data cache, and I (bit 12) the instruction cache. Clear A (bit 1)
+    // so unaligned accesses to normal memory don't fault.
+    mrs     x0, sctlr_el1
+    ldr     x1, =((1 << 0) | (1 << 2) | (1 << 12))
+    orr     x0, x0, x1
+    bic     x0, x0, #(1 << 1)
+    msr     sctlr_el1, x0
+    isb
+    ic      iallu
+    dsb     nsh
+    isb
+
+    mov     x0, x19
     bl      kmain                   // never returns
 
-// Writes a message straight to the PL011 UART at QEMU virt's address and
-// stops. Only PC-relative addressing is safe here, so Swift can't run.
-// Registers are from the PL011 Technical Reference Manual: UARTDR at offset
-// 0x00, and UARTFR at 0x18 with TXFF (transmit FIFO full) in bit 5.
-wrong_address:
-    adr     x2, wrong_address_message
+// Writes the message at x2 straight to the PL011 UART at QEMU virt's
+// address and stops. It runs before the MMU is on, so only PC-relative
+// addressing is safe and Swift can't run. Registers are from the PL011
+// Technical Reference Manual: UARTDR at offset 0x00, and UARTFR at 0x18
+// with TXFF (transmit FIFO full) in bit 5.
+boot_panic:
     mov     x3, #0x09000000
 1:  ldrb    w4, [x2], #1
     cbz     w4, park
@@ -77,6 +181,8 @@ wrong_address:
 
 wrong_address_message:
     .asciz  "KERNEL PANIC: Osmium was loaded at the wrong address. It must start 512 KiB into RAM, at 0x40080000.\r\n"
+no_4k_granule_message:
+    .asciz  "KERNEL PANIC: This CPU doesn't support 4 KiB pages, which Osmium's page tables use.\r\n"
     .balign 4
 
 park:
@@ -106,6 +212,13 @@ exception_common:
     mov     sp, x4
     bl      arch_exception          // never returns
     b       arch_halt
+
+// uint64_t arch_system_control(void): SCTLR_EL1, for the suites to check
+// the MMU and caches are on.
+    .global arch_system_control
+arch_system_control:
+    mrs     x0, sctlr_el1
+    ret
 
 // uint64_t arch_current_el(void): the exception level, from CurrentEL bits 3:2.
     .global arch_current_el
@@ -145,3 +258,10 @@ arch_halt:
     msr     daifset, #0xf
 1:  wfi
     b       1b
+
+    .section .bss
+// The boot map's level 1 table: 512 entries of 1 GiB, 4 KiB aligned for
+// TTBR0_EL1.
+    .balign 4096
+boot_level1_table:
+    .skip   4096
