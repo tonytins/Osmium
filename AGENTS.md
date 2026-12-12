@@ -6,7 +6,8 @@ Osmium is a hobby operating system by Tony Bark, written in Embedded Swift,
 running on bare metal for `aarch64` and `x86_64` under QEMU.
 
 - `Kernel/Core/` holds portable Swift that every kernel shares: the console,
-  number formatting, `panic`, the memory map, and the device tree reader.
+  number formatting, `panic`, the memory map, and the readers for the
+  device tree and PVH's `start_info`.
 - `Kernel/Arch/<arch>/` holds one architecture: `Boot.S`, `linker.ld`,
   `arch.mk`, `Platform.swift`, and `Exceptions.swift`. What each folder must
   provide is in [Kernel/Arch/README.md](Kernel/Arch/README.md). `ARCH` picks

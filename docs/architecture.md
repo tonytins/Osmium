@@ -8,7 +8,7 @@ it doesn't do yet. For setup and commands, see
 
 | Path | Holds |
 | --- | --- |
-| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, and the device tree reader |
+| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, and the readers for the device tree and PVH's `start_info` |
 | `Kernel/Arch/<arch>/` | One architecture: `Boot.S`, `linker.ld`, `arch.mk`, `Platform.swift`, `Exceptions.swift` |
 | `Kernel/Main/` | `kmain` for the real kernel |
 | `Kernel/Testing/` | The test harness, with `kmain` for test kernels, and fixtures such as QEMU's device tree |
@@ -112,7 +112,24 @@ paging off and no stack. SeaBIOS runs first; with `-display none`, as
    allows long mode, and `CR0.PG` turns on paging, which enters it.
 4. A 64-bit GDT is loaded, and a far jump starts 64-bit code.
 5. The IDT's 32 exception entries are filled in, and `kmain` runs with
-   `start_info`'s address, which it doesn't read yet.
+   `start_info`'s address. After the banner,
+   `Platform.start(bootArgument:)` reads the memory map from it.
+
+QEMU's PVH loader writes `start_info` (version 1) and its memory map in low
+memory, at `0x1580` and `0x15c8` with QEMU 11.1. The reader in
+`Kernel/Core/StartInfo.swift` checks the magic number, needs version 1 or
+newer for the memory map, and checks that `start_info` and the whole map lie
+in the first 1 GiB, the only memory mapped, before reading either. It keeps
+the entries of type 1, usable RAM, in the order given:
+
+```
+Memory 0x0000000000000000 to 0x000000000009fc00 (639 KiB)
+Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)
+```
+
+With more than about 2 GiB, `q35` puts the rest above 4 GiB, as a third
+range. Anything the reader can't read stops the kernel with
+`KERNEL PANIC: Can't read PVH's start_info.` and a line saying why.
 
 Output goes to COM1 (port `0x3F8`). Power-off writes ACPI sleep state S5 to
 the PM1a control register at port `0x604`. That address and value are what
@@ -125,11 +142,11 @@ halts while it waits.
 | | aarch64 | x86_64 |
 | --- | --- | --- |
 | Kernel loads at | `0x40080000` | `0x100000` (1 MiB) |
-| Boot loader's data | Device tree at `0x44000000` with 128 MiB of RAM | `start_info`, wherever QEMU puts it |
+| Boot loader's data | Device tree at `0x44000000` with 128 MiB of RAM | `start_info` at `0x1580`, its memory map at `0x15c8` |
 | Stack | 64 KiB, after `.bss` | 64 KiB, after `.bss` |
 | Exception stack | 16 KiB, after the stack | 16 KiB, after the stack |
 | Page tables | None; the MMU is off | 12 KiB in `.bss`, mapping 1 GiB |
-| Image size, with stacks | 97 KiB | 97 KiB |
+| Image size, with stacks | 97 KiB | 101 KiB |
 
 ## Exceptions and panics
 
@@ -162,13 +179,14 @@ stops QEMU instead of halting.
 - **QEMU only.** The power-off methods, x86_64's COM1, and the load
   addresses are QEMU's `virt` and `q35` machines. Nothing has run on real
   hardware, and there's no ACPI parsing.
-- **x86_64 doesn't know its memory.** It doesn't read the memory map in
-  PVH's `start_info` yet, so it prints none.
+- **The memory map is RAM only.** Both readers keep usable RAM and drop
+  the rest: reserved entries in PVH's map, and the device tree's
+  reservation block and `/reserved-memory`. The RAM they report still holds
+  the kernel, the device tree, and `start_info` with its map. Nothing hands
+  out memory yet, so nothing uses those by mistake.
 - **The device tree reader reads little.** It takes the memory and the
-  console, and ignores reserved memory (the header's reservation block and
-  `/reserved-memory`). Nothing uses the memory map yet, so nothing can hand
-  out memory the firmware or the device tree itself is using. The console
-  must be a PL011 that's a child of the root, named by a full path.
+  console. The console must be a PL011 that's a child of the root, named by
+  a full path.
 - **x86_64 stack faults.** The CPU pushes an exception frame on the current
   stack before the handler moves to the exception stack. If that stack is
   unusable, the result is a triple fault, which QEMU ends without a message,

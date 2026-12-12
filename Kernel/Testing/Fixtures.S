@@ -12,6 +12,48 @@ fixture_virt_dtb:
     .global fixture_virt_dtb_end
 fixture_virt_dtb_end:
 
+// QEMU's PVH start_info and memory map for `-M q35 -m 128M`, read with
+// lldb at kmain from QEMU 11.1, where start_info was at 0x1580 and its nine
+// entries at 0x15c8. Every field is as QEMU wrote it, except memmap_paddr,
+// which points to the copy here. Layouts are from Xen's
+// public/arch-x86/hvm/start_info.h.
+    .section .rodata.fixture_pvh_start_info, "a"
+    .balign 8
+    .global fixture_pvh_start_info
+fixture_pvh_start_info:
+    .long   0x336ec578              // magic
+    .long   1                       // version
+    .long   0                       // flags
+    .long   0                       // nr_modules
+    .quad   0                       // modlist_paddr
+    .quad   0x560                   // cmdline_paddr
+    .quad   0                       // rsdp_paddr
+    .quad   fixture_pvh_memmap      // memmap_paddr
+    .long   9                       // memmap_entries
+    .long   0                       // reserved
+// hvm_memmap_table_entry: addr, size, type (1 is RAM, 2 reserved), reserved.
+fixture_pvh_memmap:
+    .quad   0x0, 0x9fc00
+    .long   1, 0
+    .quad   0x9fc00, 0x400
+    .long   2, 0
+    .quad   0xf0000, 0x10000
+    .long   2, 0
+    .quad   0x100000, 0x7edf000
+    .long   1, 0
+    .quad   0x7fdf000, 0x21000
+    .long   2, 0
+    .quad   0xb0000000, 0x10000000
+    .long   2, 0
+    .quad   0xfed1c000, 0x4000
+    .long   2, 0
+    .quad   0xfffc0000, 0x40000
+    .long   2, 0
+    .quad   0xfd00000000, 0x300000000
+    .long   2, 0
+    .global fixture_pvh_start_info_end
+fixture_pvh_start_info_end:
+
 // Room for a test to copy a fixture into and change it.
     .section .bss.fixture_scratch, "aw", %nobits
     .balign 8

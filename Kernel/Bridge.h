@@ -44,6 +44,17 @@ static inline size_t fixture_virt_dtb_size(void) {
     return (size_t)(fixture_virt_dtb_end - fixture_virt_dtb);
 }
 
+static inline uintptr_t fixture_pvh_start_info_address(void) {
+    extern char fixture_pvh_start_info[];
+    return (uintptr_t)fixture_pvh_start_info;
+}
+
+// The size of start_info and its memory map, which follows it.
+static inline size_t fixture_pvh_start_info_size(void) {
+    extern char fixture_pvh_start_info[], fixture_pvh_start_info_end[];
+    return (size_t)(fixture_pvh_start_info_end - fixture_pvh_start_info);
+}
+
 static inline uintptr_t fixture_scratch_address(void) {
     extern char fixture_scratch[];
     return (uintptr_t)fixture_scratch;

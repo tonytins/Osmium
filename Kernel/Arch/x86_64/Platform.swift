@@ -4,14 +4,16 @@ enum Platform {
     static let architecture: StaticString = "x86_64"
     static let machine: StaticString = "QEMU q35"
 
-    /// Nothing left to check: Boot.S stops before Swift if the CPU has no
-    /// long mode, and the kernel can't reach this point any other way.
-    ///
-    /// `bootArgument` is the address of PVH's start_info structure, which
-    /// holds the memory map. Osmium doesn't read it yet, so the map is
-    /// empty.
+    /// Boot.S identity-maps the first 1 GiB, so that's all the kernel can
+    /// read without a page fault.
+    static let mappedMemory: Range<UInt> = 0..<0x4000_0000
+
+    /// Reads the RAM from PVH's start_info, whose address QEMU passed in
+    /// ebx. There's no CPU state left to check: Boot.S stops before Swift
+    /// if the CPU has no long mode, and the kernel can't reach this point
+    /// any other way.
     static func start(bootArgument: UInt) -> MemoryMap {
-        MemoryMap()
+        readMemoryMap(startInfoAt: bootArgument, readable: mappedMemory)
     }
 
     /// Writes one byte to the COM1 serial port (I/O port 0x3F8), waiting

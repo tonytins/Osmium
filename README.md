@@ -42,10 +42,12 @@ Nothing left to do. Powering off.
 
 ```
 PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
+PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS DeviceTree: 21 of 21 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS Runtime: 5 of 5 tests passed
+PASS StartInfo: 12 of 12 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
 ```
 

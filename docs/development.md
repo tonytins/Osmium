@@ -99,7 +99,9 @@ architecture's `arch.mk`.
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on x86_64 (QEMU q35)
-Kernel image 0x0000000000100000 to 0x0000000000118250 (97 KiB)
+Kernel image 0x0000000000100000 to 0x0000000000119250 (101 KiB)
+Memory 0x0000000000000000 to 0x000000000009fc00 (639 KiB)
+Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)
 Nothing left to do. Powering off.
 ```
 
