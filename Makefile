@@ -1,7 +1,8 @@
 # Builds the Osmium kernel for one architecture and boots it in QEMU.
 #
 #   make                  build build/$(ARCH)/osmium.elf
-#   make run              build and boot; the serial port is your terminal
+#   make run              build and boot; the serial port is your terminal,
+#                         and Ctrl-C quits
 #   make clean            remove build/
 #
 # ARCH picks a folder under Kernel/Arch/. Each one provides an arch.mk with
@@ -36,6 +37,9 @@ C_OBJECTS := $(C_SOURCES:Kernel/%.c=$(BUILD)/%.o)
 ASM_OBJECTS := $(ASM_SOURCES:Kernel/%.S=$(BUILD)/%.o)
 OBJECTS := $(ASM_OBJECTS) $(SWIFT_OBJECT) $(C_OBJECTS)
 
+# -ffreestanding keeps the C importer from reaching for the host's C
+# headers, such as the macOS SDK's or glibc's stdint.h.
+#
 # -function-sections lets the linker drop the parts of the Swift runtime that
 # nothing calls, such as the allocator entry points, so the kernel doesn't
 # need a heap until it uses one.
@@ -44,7 +48,7 @@ SWIFTFLAGS := -target $(SWIFT_TARGET) -swift-version 6 \
 	-module-name Kernel -module-cache-path $(BUILD)/module-cache \
 	-Osize -g \
 	-Xfrontend -disable-stack-protector -Xfrontend -function-sections \
-	-import-bridging-header Kernel/Bridge.h \
+	-import-bridging-header Kernel/Bridge.h -Xcc -ffreestanding \
 	$(ARCH_SWIFTFLAGS)
 
 CFLAGS := --target=$(CLANG_TARGET) -std=c11 -ffreestanding -fno-builtin -nostdlib \
@@ -81,7 +85,7 @@ check-toolchain:
 	@test -d "$(EMBEDDED_STDLIB)" || { echo "error: $(EMBEDDED_STDLIB) not found. This toolchain has no Embedded Swift library for $(SWIFT_TARGET); use a swift.org toolchain, not Xcode's." >&2; exit 1; }
 
 run: $(KERNEL)
-	$(QEMU) $(QEMU_FLAGS) -nographic -no-reboot -kernel $(KERNEL)
+	$(QEMU) $(QEMU_FLAGS) -display none -serial stdio -no-reboot -kernel $(KERNEL)
 
 clean:
 	rm -rf build

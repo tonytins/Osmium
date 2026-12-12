@@ -1,0 +1,35 @@
+/// The x86_64 side of the platform contract in `Kernel/Arch/README.md`,
+/// for QEMU's q35 machine.
+enum Platform {
+    static let architecture: StaticString = "x86_64"
+    static let machine: StaticString = "QEMU q35"
+
+    /// Nothing left to check: Boot.S stops before Swift if the CPU has no
+    /// long mode, and the kernel can't reach this point any other way.
+    static func checkBootState() {}
+
+    /// Writes one byte to the COM1 serial port (I/O port 0x3F8), waiting
+    /// until the 16550 UART can take it: line status register 0x3FD, bit 5
+    /// (THRE, transmit holding register empty).
+    static func write(_ byte: UInt8) {
+        while port_read8(0x3FD) & (1 << 5) == 0 {}
+        port_write8(0x3F8, byte)
+    }
+
+    /// Enters ACPI sleep state S5 by writing SLP_EN (bit 13) with SLP_TYP 0
+    /// to the PM1a control register (ACPI spec section 4.8.3.2.1). The
+    /// values fit QEMU's q35 machine with SeaBIOS, which puts the PM
+    /// registers at 0x600 and declares S5 as SLP_TYP 0. Other machines need
+    /// both read from the ACPI tables.
+    ///
+    /// QEMU powers off a moment after the write, not during it, so wait in
+    /// `halt()` rather than treat the next instruction as a failure.
+    static func powerOff() -> Never {
+        port_write16(0x604, 1 << 13)
+        halt()
+    }
+
+    static func halt() -> Never {
+        arch_halt()
+    }
+}

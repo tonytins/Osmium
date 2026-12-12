@@ -30,3 +30,22 @@ uint64_t arch_current_el(void);
 void arch_psci_system_off(void);
 _Noreturn void arch_halt(void);
 #endif
+
+#if defined(__x86_64__)
+// x86 I/O port access, which has its own instructions and address space.
+static inline uint8_t port_read8(uint16_t port) {
+    uint8_t value;
+    __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+static inline void port_write8(uint16_t port, uint8_t value) {
+    __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+static inline void port_write16(uint16_t port, uint16_t value) {
+    __asm__ volatile("outw %0, %1" : : "a"(value), "Nd"(port));
+}
+
+_Noreturn void arch_halt(void);
+#endif
