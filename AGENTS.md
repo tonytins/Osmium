@@ -14,7 +14,11 @@ running on bare metal for `aarch64` and `x86_64` under QEMU.
   `arch.mk`, `Platform.swift`, and `Exceptions.swift`. What each folder must
   provide is in [Kernel/Arch/README.md](Kernel/Arch/README.md). `ARCH` picks
   the folder at build time; there's no protocol and no runtime dispatch.
-- `Kernel/Main/` holds `kmain` for the real kernel.
+- `Kernel/Shell/` holds the shell, which every kernel builds: the
+  `Terminal` protocol it runs on, and its commands, a table in
+  `Commands.swift`.
+- `Kernel/Main/` holds `kmain` for the real kernel, which ends by starting
+  the shell.
 - `Kernel/Testing/` is the test harness, with its own `kmain` and
   fixtures (`Fixtures.S`, `Fixtures/`), and
   `Kernel/Tests/<Suite>/` holds one suite per folder. Each suite builds into
@@ -37,7 +41,7 @@ Never commit build output (`build/`, `.build/`, `.swiftpm/`, `site/`).
 ## Build and Test
 
 ```sh
-make run                   # build and boot aarch64; Ctrl-C quits
+make run                   # build and boot aarch64 to its shell; Ctrl-C quits
 make run ARCH=x86_64
 make test                  # boot every kernel test suite on aarch64
 make test ARCH=x86_64
@@ -47,7 +51,9 @@ make debug                 # boot paused for lldb; see docs/development.md
 
 The first five must pass, on both architectures, before a change is
 done. Boot the kernel too when a change affects what it does: a passing
-suite doesn't show that the real kernel still boots.
+suite doesn't show that the real kernel still boots. Send its shell
+commands on standard input, such as `printf 'version\npoweroff\n' | make
+run`, so it powers off rather than waiting at the prompt.
 
 - The kernel needs a swift.org toolchain (the version in `.swift-version`),
   not Xcode's, since only the former ships the Embedded Swift library for

@@ -47,6 +47,7 @@ PASS Preemption: 5 of 5 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS SchedulingPolicy: 7 of 7 tests passed
 PASS SerialInput: 3 of 3 tests passed
+PASS Shell: 5 of 5 tests passed
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)
@@ -107,9 +108,11 @@ enum Suite {
 }
 ```
 
-A suite is compiled with `Kernel/Core`, the architecture's folder, and the
-harness in `Kernel/Testing`, with `KERNEL_TESTS` defined. It isn't compiled
-with `Kernel/Main`, so it can't call the real kernel's `kmain`.
+A suite is compiled with `Kernel/Core`, the architecture's folder,
+`Kernel/Shell`, and the harness in `Kernel/Testing`, with `KERNEL_TESTS`
+defined. It isn't compiled with `Kernel/Main`, so it can't call the real
+kernel's `kmain`. Nor does it get the version Git gives, so a new commit
+doesn't rebuild every suite: `Version.text` is `test`.
 
 The harness, in `Kernel/Testing/Testing.swift`:
 
@@ -121,6 +124,7 @@ The harness, in `Kernel/Testing/Testing.swift`:
 | `context.expectPanic(_ message:)` | Says the test will end the suite in a panic whose message starts with `message` |
 | `context.askForInput()` | Tells the runner the suite is ready for its `input` file, which then arrives on the serial port |
 | `TextCapture` | Collects up to 32 bytes of output, such as a formatter's, to compare |
+| `RecordingTerminal` | A `Terminal` for the shell that reads the serial port and keeps what's written, for `outputIs(_:)` and `outputContains(_:)` to check |
 | `context.memory` | The `BootMemory` `Platform.start(bootArgument:)` read when the suite booted |
 | `context.reachable` | The RAM `mapMemory` made reachable when the suite booted |
 | `TestInterrupt.handler` | A C function the interrupt `Platform.sendTestInterrupt()` sends runs, so a suite can run code in an interrupt handler; while it's nil, that interrupt panics as unexpected |
@@ -328,8 +332,9 @@ requests, and by hand. On Ubuntu 24.04 with the `swift:6.4.3-noble` image
 and QEMU from apt, it runs:
 
 - `swift build` and `swift test`, once;
-- for each of aarch64 and x86_64: `make version`, `make`, a boot with `make run` that must
-  reach "Powering off", and `make test`.
+- for each of aarch64 and x86_64: `make version`, `make`, a boot with
+  `make run` whose shell is sent `version` and `poweroff`, which must
+  answer `version` and reach "Powering off.", and `make test`.
 
 The kernel job checks out the whole history (`fetch-depth: 0`), since the
 version counts commits, and marks the checkout safe for Git, since the

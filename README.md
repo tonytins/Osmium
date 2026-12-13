@@ -8,7 +8,8 @@ metal for 64-bit ARM (`aarch64`) and x86 (`x86_64`) under QEMU. It replaces
 ## Status
 
 Very early. The kernel boots on both architectures under QEMU, prints a
-banner on the serial port, and powers off. A CPU exception, including a
+banner on the serial port, and starts a shell there, with `help`,
+`version`, and `poweroff` so far. A CPU exception, including a
 Swift runtime trap such as a failed `precondition`, prints a kernel panic
 with the faulting address. Kernel test suites boot in QEMU and report their
 results, and CI runs them on every push and pull request.
@@ -44,8 +45,13 @@ Usable 0x0000000040000000 to 0x0000000040080000 (512 KiB)
 Usable 0x00000000400a6000 to 0x0000000044000000 (64872 KiB)
 Usable 0x0000000044100000 to 0x0000000048000000 (63 MiB)
 Pages 32465 free (129860 KiB), 9 holding the page allocator's records
+Thread stacks 16 of 32 KiB, each over a guard page
 Timer ticking at 100 Hz
-Nothing left to do. Powering off.
+Type help for a list of commands.
+osmium> version
+Osmium 0.2.100+main.9ffdc5f91688 on aarch64 (QEMU virt)
+osmium> poweroff
+Powering off.
 ```
 
 `make test` runs each suite in `Kernel/Tests` as its own kernel:
@@ -76,6 +82,7 @@ PASS Preemption: 5 of 5 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS SchedulingPolicy: 7 of 7 tests passed
 PASS SerialInput: 3 of 3 tests passed
+PASS Shell: 5 of 5 tests passed
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)

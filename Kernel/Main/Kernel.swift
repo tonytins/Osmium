@@ -74,8 +74,20 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write(decimal: Clock.ticksPerSecond)
     Console.write(" Hz\n")
 
-    Console.write("Nothing left to do. Powering off.\n")
-    Platform.powerOff()
+    // The shell runs in a thread of its own, and the boot thread waits for
+    // it, which is for good: it ends only by turning the machine off.
+    let shell: ThreadID
+    do {
+        shell = try Threads.start(name: "shell") {
+            var shell = Shell(terminal: SerialTerminal())
+            shell.run()
+        }
+    } catch {
+        panic("Can't start the shell's thread.")
+    }
+    Console.write("Type help for a list of commands.\n")
+    _ = try? Threads.join(shell)
+    panic("The shell ended.")
 }
 
 /// Writes "<label><start> to <end> (<size>)".

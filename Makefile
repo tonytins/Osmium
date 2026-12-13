@@ -53,7 +53,7 @@ BOOT_SUFFIX := .elf
 endif
 BOOT_IMAGE := $(BUILD)/osmium$(BOOT_SUFFIX)
 
-CORE_SWIFT_SOURCES := $(sort $(wildcard Kernel/Core/*.swift) $(wildcard $(ARCH_DIR)/*.swift))
+CORE_SWIFT_SOURCES := $(sort $(wildcard Kernel/Core/*.swift) $(wildcard $(ARCH_DIR)/*.swift) $(wildcard Kernel/Shell/*.swift))
 # The real kernel prints its version; test kernels don't, so a new commit
 # doesn't rebuild every suite.
 VERSION_SWIFT := $(BUILD)/generated/Version.swift

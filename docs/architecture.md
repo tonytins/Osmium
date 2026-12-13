@@ -10,7 +10,8 @@ it doesn't do yet. For setup and commands, see
 | --- | --- |
 | `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, the readers for the device tree and PVH's `start_info`, the page allocator, the heap, the tick count, threads, and the bounded queue |
 | `Kernel/Arch/<arch>/` | One architecture: `Boot.S`, `linker.ld`, `arch.mk`, `Platform.swift`, `Exceptions.swift` |
-| `Kernel/Main/` | `kmain` for the real kernel |
+| `Kernel/Shell/` | The shell: the `Terminal` protocol, the shell itself, and its commands |
+| `Kernel/Main/` | `kmain` for the real kernel, which ends by starting the shell |
 | `Kernel/Testing/` | The test harness, with `kmain` for test kernels, and fixtures such as QEMU's device tree |
 | `Kernel/Tests/<Suite>/` | One test suite each |
 | `Kernel/Runtime/` | `memset`, `memcpy`, `memmove`, `memcmp`, `arc4random_buf`, and `ceil`, which compiled code calls, and `thread_stack_pointers`, which the thread switch needs at a fixed address |
@@ -18,7 +19,7 @@ it doesn't do yet. For setup and commands, see
 | `Sources/`, `Tests/` | `osmium-test` and its tests, built with SwiftPM |
 
 The kernel is one Swift module, `Kernel`, compiled from `Core`, one `Arch`
-folder, and either `Main` or `Testing` plus a suite. Shared code calls
+folder, `Shell`, and either `Main` or `Testing` plus a suite. Shared code calls
 `Platform.write(_:)`, `Platform.powerOff()`, and the rest as ordinary
 static functions: each architecture's `Platform.swift` defines the same
 `enum Platform`, and the build picks one. There's no protocol and no
@@ -516,9 +517,10 @@ byte waiting to `Console.received(_:)`:
   (`UARTIMSC` bits 4 and 6), with `UARTEN` and `RXE` set in `UARTCR`. The
   handler clears the interrupts before it drains the UART, since a byte
   that arrives while it drains must raise them again.
-- **x86_64**: COM1's received-data interrupt (`IER` bit 0), with its FIFO
-  on and a trigger level of one byte, and `OUT2` set in `MCR`, which a PC
-  needs to pass the interrupt on.
+- **x86_64**: COM1's received-data interrupt (`IER` bit 0), with `OUT2`
+  set in `MCR`, which a PC needs to pass the interrupt on. Its FIFO stays
+  as the firmware left it, since turning it on or off clears what's
+  already been received.
 
 The `SerialInput` suite reads a line `osmium-test` sends, and checks what
 happens when more arrives than the queue holds.
@@ -619,6 +621,34 @@ forever. The `NoThreadLeft` suite checks it, and the
 `Threads` suite checks that the registers survive a switch by running
 three threads that each fill them, and the rounding mode, with their own
 pattern before yielding to one another.
+
+## The shell
+
+Once the boot is done, `kmain` starts the shell in a thread called
+`shell` and waits for it, which is for good: the shell ends only by
+turning the machine off. The shell, in `Kernel/Shell/`, shows a prompt
+(`osmium> `), reads a line from its terminal, splits it into words at
+spaces, and runs the command the first word names, with the rest as its
+arguments. A word it doesn't know is named back, with a pointer to
+`help`.
+
+Commands are a table, `Shell.commands` in `Commands.swift`, as in
+Haiku's kernel debugger: each is a name, a one-line summary that `help`
+lists, and a function. So far there are `help`, `version`, and
+`poweroff`.
+
+The shell is generic over a `Terminal`, a small protocol that reads a
+byte and writes one, so which terminal it runs on is picked when the
+kernel is built, with no runtime dispatch. The real kernel's is
+`SerialTerminal`, over the console; a screen and keyboard can be another.
+Lines are bytes, up to 128 of them, and command names ASCII, so the shell
+needs no `String`. It shows each byte as it's typed, since a serial
+terminal doesn't, and Enter, as `\r` or `\n`, ends a line. Other control
+bytes are left out for now.
+
+The `Shell` suite drives it with input from `osmium-test`, through a
+`RecordingTerminal` that keeps what the shell writes for the suite to
+check.
 
 ## Current limits
 

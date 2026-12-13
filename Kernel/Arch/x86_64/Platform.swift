@@ -130,7 +130,6 @@ enum Platform {
     // COM1's 16550 registers, from the PC16550D datasheet.
     private static let receiveBuffer: UInt16 = 0x3F8          // RBR, with DLAB clear
     private static let interruptEnable: UInt16 = 0x3F9        // IER, with DLAB clear
-    private static let fifoControl: UInt16 = 0x3FA            // FCR, write only
     private static let lineControl: UInt16 = 0x3FB            // LCR
     private static let modemControl: UInt16 = 0x3FC           // MCR
     private static let lineStatus: UInt16 = 0x3FD             // LSR
@@ -143,9 +142,9 @@ enum Platform {
         withInterruptsDisabled {
             // LCR bit 7 (DLAB) clear, so 0x3F8 and 0x3F9 are RBR and IER.
             port_write8(lineControl, port_read8(lineControl) & ~(1 << 7))
-            // FCR: enable the FIFOs (bit 0), with a trigger level of one
-            // byte (bits 7:6 of 0), so every byte raises the interrupt.
-            port_write8(fifoControl, 1 << 0)
+            // FCR stays as the firmware left it: changing its FIFO enable
+            // bit clears the receive buffer, losing whatever arrived during
+            // boot. Every byte raises the interrupt either way.
             // MCR bit 3, OUT2, which a PC needs to let COM1's interrupt
             // out to its line.
             port_write8(modemControl, port_read8(modemControl) | (1 << 3))

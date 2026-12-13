@@ -49,8 +49,10 @@ jobs:
           apt-get install -y --no-install-recommends make qemu-system-arm qemu-system-x86
       - run: make version
       - run: make ARCH=${{ matrix.arch }}
-      - name: Boot the kernel and check it powers off
+      - name: Boot the kernel, and check its shell runs and powers off
         run: |
-          timeout 120 make run ARCH=${{ matrix.arch }} </dev/null | tee boot.log
-          grep -q "Nothing left to do. Powering off." boot.log
+          printf 'version\npoweroff\n' | timeout 120 make run ARCH=${{ matrix.arch }} | tee boot.log
+          # The version line, not the boot banner ("Osmium <version> booting on").
+          grep -q "^Osmium [^ ]* on ${{ matrix.arch }} (" boot.log
+          grep -q "Powering off." boot.log
       - run: make test ARCH=${{ matrix.arch }}

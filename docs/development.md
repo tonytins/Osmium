@@ -93,9 +93,17 @@ make run ARCH=x86_64
 ```
 
 QEMU runs with no display, and the kernel's serial port is your terminal.
-The kernel prints a banner and powers off, which ends QEMU with status 0.
-Ctrl-C quits early. The QEMU command and machine come from the
-architecture's `arch.mk`.
+The kernel prints a banner and starts a shell: type `help` for its
+commands, and `poweroff` to turn the machine off, which ends QEMU with
+status 0. Ctrl-C quits QEMU at once. The QEMU command and machine come
+from the architecture's `arch.mk`.
+
+To run commands without typing them, send them on standard input, one to
+a line:
+
+```sh
+printf 'version\npoweroff\n' | make run
+```
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on x86_64 (QEMU q35)
@@ -107,8 +115,15 @@ Reserved 0x00000000000015c8 to 0x00000000000016a0 (1 KiB): PVH memory map
 Reserved 0x0000000000000000 to 0x0000000000100000 (1 MiB): first 1 MiB, for the BIOS
 Usable 0x0000000000131000 to 0x0000000007fdf000 (129720 KiB)
 Pages 32422 free (129688 KiB), 8 holding the page allocator's records
+Thread stacks 16 of 32 KiB, each over a guard page
 Timer ticking at 100 Hz
-Nothing left to do. Powering off.
+Type help for a list of commands.
+osmium> help
+  help      List the commands
+  version   Show Osmium's version and the machine
+  poweroff  Turn the machine off
+osmium> poweroff
+Powering off.
 ```
 
 ## Debugging
