@@ -6,8 +6,23 @@ enum ThreadState: Equatable {
     case ready
     /// The thread is the one running.
     case running
+    /// The thread is waiting, and won't run until what it waits for
+    /// happens.
+    case blocked(WaitReason)
     /// The thread has ended, and keeps its entry until it's joined.
     case finished
+}
+
+/// What a blocked thread is waiting for. As in Unix's sleep and wakeup, and
+/// Haiku's condition variables, which are keyed by the object waited for,
+/// the reason is kept in the waiting thread's own entry rather than in a
+/// queue, so waking scans the table and ending a blocked thread leaves
+/// nothing to tidy.
+enum WaitReason: Equatable {
+    /// For the thread to end, in `Threads.join(_:)`.
+    case ending(ThreadID)
+    /// For `Clock.ticks` to reach this count, in `Clock.sleep`.
+    case time(UInt)
 }
 
 /// A thread, as `Threads.start(name:_:)` returns it. An entry in the table
@@ -99,7 +114,9 @@ struct ThreadName {
 /// most is running.
 ///
 /// Switching is cooperative for now: a thread runs until it calls
-/// `yield()`, `join(_:)`, or `exit(status:)`, or its closure returns.
+/// `yield()`, `join(_:)`, or `exit(status:)`, or its closure returns. Which
+/// ready thread runs next is up to `Policy`. Entry 1 is the idle thread,
+/// which runs only when no other thread is ready, and rests the core.
 ///
 /// A thread that ends keeps its entry, with how it ended, until another
 /// thread joins it. A detached thread gives its entry back as it ends.
@@ -111,6 +128,13 @@ enum Threads {
 
     /// The boot thread, which never needs starting and can't be joined.
     static let boot = ThreadID(entry: 0, generation: 0)
+
+    /// The idle thread, which `setUp()` starts, and which never ends and
+    /// can't be joined.
+    nonisolated(unsafe) private(set) static var idle = ThreadID(entry: 1, generation: 0)
+
+    /// Decides which ready thread runs next, and for how long.
+    typealias Policy = RoundRobin
 
     /// One entry's thread.
     private struct Record {
@@ -137,11 +161,19 @@ enum Threads {
     /// The entry of the thread running now.
     nonisolated(unsafe) private static var currentEntry = 0
 
-    /// Records the boot thread as the only thread, running. `kmain` calls
-    /// it once, before any other thread exists.
+    /// Records the boot thread, running, and starts the idle thread.
+    /// `kmain` calls it once, before any other thread exists.
     static func setUp() {
         records[boot.entry] = Record(state: .running, name: ThreadName("boot"))
         currentEntry = boot.entry
+        // The idle thread runs `idleLoop` rather than a closure, since
+        // storing a closure in the table allocates, and the idle thread
+        // shouldn't need the heap.
+        do {
+            idle = try start(name: "idle", nil)
+        } catch {
+            panic("Can't start the idle thread.")
+        }
     }
 
     /// The thread running now.
@@ -149,8 +181,8 @@ enum Threads {
         ThreadID(entry: currentEntry, generation: records[currentEntry].generation)
     }
 
-    /// How many threads the table holds, the boot thread and finished
-    /// threads not yet joined included.
+    /// How many threads the table holds, the boot thread, the idle
+    /// thread, and finished threads not yet joined included.
     static var count: Int {
         var count = 0
         for index in 0..<capacity where records[index].state != .free {
@@ -177,81 +209,91 @@ enum Threads {
     /// Starts a thread called `name` that runs `entry`, then ends with the
     /// status `entry` returns. It's ready to run at the next switch.
     static func start(name: StaticString, _ entry: @escaping () -> Int) throws(ThreadError) -> ThreadID {
-        let interrupts = arch_disable_interrupts()
-        defer { arch_restore_interrupts(interrupts) }
-        guard let index = (1..<capacity).first(where: { records[$0].state == .free }) else {
-            throw .tableFull
+        try start(name: name, Optional(entry))
+    }
+
+    /// Starts a thread, which runs `entry`, or `idleLoop` if it's nil.
+    private static func start(name: StaticString, _ entry: (() -> Int)?) throws(ThreadError) -> ThreadID {
+        try withInterruptsDisabled { () throws(ThreadError) -> ThreadID in
+            guard let index = (1..<capacity).first(where: { records[$0].state == .free }) else {
+                throw .tableFull
+            }
+            let generation = records[index].generation &+ 1
+            records[index] = Record(state: .ready, generation: generation, name: ThreadName(name))
+            closures[index] = entry
+            thread_stack_pointers_address()![index] = arch_prepare_thread_stack(StackPool.top(index - 1))
+            return ThreadID(entry: index, generation: generation)
         }
-        let generation = records[index].generation &+ 1
-        records[index] = Record(state: .ready, generation: generation, name: ThreadName(name))
-        closures[index] = entry
-        thread_stack_pointers_address()![index] = arch_prepare_thread_stack(StackPool.top(index - 1))
-        return ThreadID(entry: index, generation: generation)
     }
 
     /// Lets the next ready thread run, and returns when this one's turn
     /// comes again. Returns at once if no other thread is ready.
     static func yield() {
-        let interrupts = arch_disable_interrupts()
-        switchToNextReady()
-        arch_restore_interrupts(interrupts)
+        withInterruptsDisabled {
+            switchToNextReady()
+        }
     }
 
     /// Waits for `thread` to end, gives its entry back, and returns how it
     /// ended. For now it waits by yielding until the thread has finished.
     static func join(_ thread: ThreadID) throws(ThreadError) -> ThreadEnd {
-        let interrupts = arch_disable_interrupts()
-        defer { arch_restore_interrupts(interrupts) }
-        guard let index = entry(of: thread) else {
-            throw .noSuchThread
-        }
-        guard index != currentEntry else {
-            throw .joiningItself
-        }
-        guard index != boot.entry, !records[index].isDetached else {
-            throw .notJoinable
-        }
-        while records[index].state != .finished {
-            switchToNextReady()
-            // Another thread may have joined it, or detached it, while
-            // this one waited.
-            guard entry(of: thread) != nil else {
+        try withInterruptsDisabled { () throws(ThreadError) -> ThreadEnd in
+            guard let index = entry(of: thread) else {
                 throw .noSuchThread
             }
-            guard !records[index].isDetached else {
+            guard index != currentEntry else {
+                throw .joiningItself
+            }
+            guard isJoinable(index) else {
                 throw .notJoinable
             }
+            while records[index].state != .finished {
+                switchToNextReady()
+                // Another thread may have joined it, or detached it, while
+                // this one waited.
+                guard entry(of: thread) != nil else {
+                    throw .noSuchThread
+                }
+                guard !records[index].isDetached else {
+                    throw .notJoinable
+                }
+            }
+            let end = records[index].end
+            free(index)
+            return end
         }
-        let end = records[index].end
-        free(index)
-        return end
     }
 
     /// Lets `thread` give its entry back as soon as it ends, without
     /// anything joining it. A thread that has already ended gives it back
     /// now.
     static func detach(_ thread: ThreadID) throws(ThreadError) {
-        let interrupts = arch_disable_interrupts()
-        defer { arch_restore_interrupts(interrupts) }
-        guard let index = entry(of: thread) else {
-            throw .noSuchThread
-        }
-        guard index != boot.entry, !records[index].isDetached else {
-            throw .notJoinable
-        }
-        if records[index].state == .finished {
-            free(index)
-        } else {
-            records[index].isDetached = true
+        try withInterruptsDisabled { () throws(ThreadError) in
+            guard let index = entry(of: thread) else {
+                throw .noSuchThread
+            }
+            guard isJoinable(index) else {
+                throw .notJoinable
+            }
+            if records[index].state == .finished {
+                free(index)
+            } else {
+                records[index].isDetached = true
+            }
         }
     }
 
     /// Ends the running thread with `status` and runs the next ready one.
     /// A thread ends this way when its closure returns, and can call it
-    /// itself, though then nothing its callers hold is released. With no
-    /// other thread ready, there's nothing to switch to, and it panics.
+    /// itself, though then nothing its callers hold is released. If no
+    /// other thread could ever run again, only the idle thread, it panics.
     static func exit(status: Int) -> Never {
         _ = arch_disable_interrupts()
+        guard (0..<capacity).contains(where: { $0 != currentEntry && $0 != idle.entry && canRunAgain(records[$0].state) }) else {
+            panic("No thread is left to run.") {
+                Console.write("  the last thread that could run ended\n")
+            }
+        }
         if records[currentEntry].isDetached {
             // The stack is still in use until the switch below, but with
             // interrupts off on one core, nothing can start a thread on it
@@ -262,9 +304,7 @@ enum Threads {
             records[currentEntry].state = .finished
         }
         switchToNextReady()
-        panic("No thread is ready to run.") {
-            Console.write("  the last ready thread ended\n")
-        }
+        panic("An ended thread ran again.")
     }
 
     /// Writes "  on thread <name>" as a panic's last line, once threads
@@ -289,26 +329,40 @@ enum Threads {
         return thread.entry
     }
 
+    /// Whether the thread in `index` may be joined or detached: not the
+    /// boot thread or the idle thread, which never end, and not a thread
+    /// already detached.
+    private static func isJoinable(_ index: Int) -> Bool {
+        index != boot.entry && index != idle.entry && !records[index].isDetached
+    }
+
+    /// Whether a thread in `state` is ready or running, or blocked and so
+    /// may run when it's woken.
+    private static func canRunAgain(_ state: ThreadState) -> Bool {
+        switch state {
+        case .ready, .running, .blocked: true
+        case .free, .finished: false
+        }
+    }
+
     /// Gives entry `index` back. Its generation stays, so the next thread
     /// there gets a new one.
     private static func free(_ index: Int) {
         records[index] = Record(generation: records[index].generation)
     }
 
-    /// Switches to the next ready thread after the current one, in order
-    /// round the table, and returns when the current one runs again. If
-    /// none is ready, it returns at once. Interrupts must be disabled.
+    /// Switches to the ready thread `Policy` picks, and returns when the
+    /// current one runs again. If none is ready, a thread that's still
+    /// running carries on, and one that has blocked or ended gives way to
+    /// the idle thread. Interrupts must be disabled.
     private static func switchToNextReady() {
         let previous = currentEntry
-        var next: Int?
-        for step in 1..<capacity {
-            let candidate = (previous + step) % capacity
-            if records[candidate].state == .ready {
-                next = candidate
-                break
-            }
+        let idleEntry = idle.entry
+        let picked = Policy.next(after: previous, capacity: capacity) { candidate in
+            candidate != idleEntry && records[candidate].state == .ready
         }
-        guard let next else {
+        let canCarryOn = records[previous].state == .running
+        guard let next = picked ?? (canCarryOn || previous == idleEntry ? nil : idleEntry) else {
             return
         }
         if records[previous].state == .running {
@@ -324,9 +378,21 @@ enum Threads {
     /// the closure is released when it returns.
     @inline(never)
     fileprivate static func runEntry() -> Int {
-        let entry = closures[currentEntry]
+        guard let entry = closures[currentEntry] else {
+            idleLoop()
+        }
         closures[currentEntry] = nil
-        return entry?() ?? 0
+        return entry()
+    }
+
+    /// What the idle thread runs: rest the core until an interrupt, then
+    /// let any thread it woke run. A thread that becomes ready between the
+    /// yield and the wait runs at the next interrupt, a tick at most later.
+    private static func idleLoop() -> Never {
+        while true {
+            yield()
+            Platform.waitForInterrupt()
+        }
     }
 }
 

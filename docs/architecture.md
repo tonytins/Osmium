@@ -427,6 +427,26 @@ stack, and records as running with `Threads.setUp()`. Entry `n` runs on
 slot `n - 1` of the pool `linker.ld` lays out: 16 slots, each a 4 KiB
 guard page with a 32 KiB stack above it.
 
+`Threads.setUp()` also starts the idle thread, `idle`, in entry 1, which
+leaves 15 entries for other threads. It runs only when the running
+thread can't carry on and no other is ready, and rests the core with
+`wfi` or `hlt` until an interrupt. It runs a plain function rather than
+a closure, since storing a closure in the table allocates, so the
+kernel's own threads need nothing from the heap. Nothing blocks yet, so
+for now the idle thread never runs.
+
+Which ready thread runs next, and for how long, is a policy, kept apart
+from the mechanism that switches threads, as in Haiku's scheduler modes.
+`SchedulingPolicy` in `Kernel/Core/SchedulingPolicy.swift` is the
+protocol, and `Threads.Policy` picks the one built in, `RoundRobin`:
+every ready thread in turn, in order round the table, one tick each. The
+idle thread is never offered to the policy.
+
+Code that mustn't be interrupted runs inside `withInterruptsDisabled`,
+in `Kernel/Core/CriticalSection.swift`, which puts interrupts back as it
+found them, so calls can nest. On one core, that's all the mutual
+exclusion the kernel needs.
+
 `Threads.start(name:_:)` takes a name and a closure that returns a
 status, prepares the thread's stack, marks it ready, and returns a
 `ThreadID`, or throws `ThreadError.tableFull` if every entry is taken.
@@ -470,10 +490,10 @@ Everything else a function may change is already saved by the caller of
 switch. A thread that hasn't run gets the same frame from
 `arch_prepare_thread_stack`, with `thread_start` as its return address,
 which calls `thread_entry` in Swift: it turns interrupts on, runs the
-closure, and ends the thread with `Threads.exit()`. A thread that ends
-when no other is ready panics with `KERNEL PANIC: No thread is ready to
-run.`, which only the boot thread can cause, since it's always ready
-while another thread runs. The `NoReadyThread` suite checks it, and the
+closure, and ends the thread with `Threads.exit(status:)`. A thread that
+ends when no other thread could ever run again, only the idle thread,
+panics with `KERNEL PANIC: No thread is left to run.` rather than idling
+forever. The `NoThreadLeft` suite checks it, and the
 `Threads` suite checks that the registers survive a switch by running
 three threads that each fill them, and the rounding mode, with their own
 pattern before yielding to one another.
@@ -494,7 +514,7 @@ pattern before yielding to one another.
   one that never calls `Threads.yield()` keeps the core, and `join` waits
   by yielding rather than sleeping until the thread ends. Two threads
   joining each other wait forever. A thread that ends without being
-  joined or detached keeps its entry, so 16 such threads fill the table.
+  joined or detached keeps its entry, so 15 such threads fill the table.
   A thread that calls `Threads.exit(status:)` from inside other calls
   releases nothing those calls held.
 - **One fixed tick rate.** The timer ticks 100 times a second, whether

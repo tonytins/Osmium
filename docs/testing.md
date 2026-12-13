@@ -33,18 +33,19 @@ PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS FragmentedMemory: panicked as expected (The usable memory splits into more than 16 ranges.)
 PASS Heap: 9 of 9 tests passed
-PASS NoReadyThread: panicked as expected (No thread is ready to run.)
+PASS NoThreadLeft: panicked as expected (No thread is left to run.)
 PASS OutOfMemory: panicked as expected (Out of memory.)
 PASS PageAllocator: 10 of 10 tests passed
 PASS Paging: 10 of 10 tests passed
 PASS Runtime: 5 of 5 tests passed
+PASS SchedulingPolicy: 7 of 7 tests passed
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)
 PASS SwiftTypes: 4 of 4 tests passed
 PASS ThreadStackGuard: panicked as expected (Stack overflow.)
 PASS ThreadStackOverflow: panicked as expected (Stack overflow.)
-PASS Threads: 18 of 18 tests passed
+PASS Threads: 19 of 19 tests passed
 PASS Time: 5 of 5 tests passed
 PASS Timer: 2 of 2 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)

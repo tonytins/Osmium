@@ -32,12 +32,26 @@ enum Suite {
             context.expect(GuardedStack(guardPageHolding: kernel_image_start()) == nil, "the kernel's code")
         }
 
-        run.test("the boot thread is the only one, and running") { context in
+        run.test("the boot thread runs, and the idle thread waits") { context in
             context.expect(Threads.current == Threads.boot, "the boot thread is current")
             context.expect(Threads.state(of: Threads.boot) == .running, "it's running")
             context.expect(Threads.name(of: Threads.boot)?.matches("boot") == true, "it's called boot")
             context.expect(Threads.stackSlot(of: Threads.boot) == nil, "on the boot stack")
-            context.expect(threadsOtherThanBoot() == 0, "every other entry is free")
+            context.expect(Threads.state(of: Threads.idle) == .ready, "the idle thread is ready")
+            context.expect(Threads.name(of: Threads.idle)?.matches("idle") == true, "it's called idle")
+            context.expect(Threads.stackSlot(of: Threads.idle) == 0, "it has the first pool slot")
+            context.expect(otherThreads() == 0, "every other entry is free")
+        }
+
+        run.test("yielding with nothing else ready doesn't run the idle thread") { context in
+            let ticks = Clock.ticks
+            for _ in 0..<1000 {
+                Threads.yield()
+            }
+            context.expect(Threads.current == Threads.boot, "the boot thread carries on")
+            // The idle thread waits for an interrupt each time it runs, so
+            // 1000 turns of it would take at least 1000 ticks.
+            context.expect(Clock.ticks - ticks < 100, "no tick was spent waiting")
         }
 
         run.test("a started thread runs when the boot thread yields") { context in
@@ -162,7 +176,7 @@ enum Suite {
                 }
                 context.expect((try? Threads.join(thread)) == .returned(status: index), "each gives its own status")
             }
-            context.expect(threadsOtherThanBoot() == 0, "every entry is free again")
+            context.expect(otherThreads() == 0, "every entry is free again")
             guard let first, let again = try? Threads.start(name: "again", { 0 }) else {
                 context.expect(false, "another thread starts")
                 return
@@ -185,7 +199,7 @@ enum Suite {
                 context.expect(Threads.state(of: thread) == nil, "its entry is free once it ends")
             }
             context.expect(ran == 3 * Threads.capacity, "every one ran")
-            context.expect(threadsOtherThanBoot() == 0, "every entry is free again")
+            context.expect(otherThreads() == 0, "every entry is free again")
         }
 
         run.test("detaching a thread that has ended gives its entry back") { context in
@@ -216,6 +230,8 @@ enum Suite {
         run.test("what can't be joined or detached is refused") { context in
             context.expect(thrown { () throws(ThreadError) in try Threads.join(Threads.boot) } == .joiningItself, "the boot thread joining itself")
             context.expect(thrown { () throws(ThreadError) in try Threads.detach(Threads.boot) } == .notJoinable, "detaching the boot thread")
+            context.expect(thrown { () throws(ThreadError) in try Threads.join(Threads.idle) } == .notJoinable, "joining the idle thread")
+            context.expect(thrown { () throws(ThreadError) in try Threads.detach(Threads.idle) } == .notJoinable, "detaching the idle thread")
             var fromThread: (joinBoot: ThreadError?, joinSelf: ThreadError?) = (nil, nil)
             guard let thread = try? Threads.start(name: "refused", {
                 fromThread.joinBoot = thrown { () throws(ThreadError) in try Threads.join(Threads.boot) }
@@ -254,17 +270,17 @@ enum Suite {
                 }
             }
             context.expect(refusal == .tableFull, "the table is full")
-            context.expect(started.count == Threads.capacity - 1, "every entry but the boot thread's was taken")
+            context.expect(started.count == Threads.capacity - 2, "every entry but the boot and idle threads' was taken")
             for thread in started {
                 _ = try? Threads.join(thread)
             }
-            context.expect(threadsOtherThanBoot() == 0, "joining them all frees the table")
+            context.expect(otherThreads() == 0, "joining them all frees the table")
         }
     }
 
-    /// How many threads there are besides the boot thread.
-    private static func threadsOtherThanBoot() -> Int {
-        Threads.count - 1
+    /// How many threads there are besides the boot and idle threads.
+    private static func otherThreads() -> Int {
+        Threads.count - 2
     }
 
     /// The error `body` throws, or nil if it doesn't.

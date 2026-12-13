@@ -3,6 +3,7 @@
 // script symbols.
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -185,6 +186,13 @@ static inline uint64_t arch_disable_interrupts(void) {
     return daif;
 }
 
+// Whether IRQs are unmasked: DAIF.I, bit 7, is clear.
+static inline bool arch_interrupts_enabled(void) {
+    uint64_t daif;
+    __asm__ volatile("mrs %0, daif" : "=r"(daif));
+    return (daif & (1 << 7)) == 0;
+}
+
 // Puts DAIF back as arch_disable_interrupts found it.
 static inline void arch_restore_interrupts(uint64_t daif) {
     __asm__ volatile("msr daif, %0" : : "r"(daif) : "memory");
@@ -238,6 +246,13 @@ static inline uint64_t arch_disable_interrupts(void) {
     uint64_t flags;
     __asm__ volatile("pushfq\n\tpopq %0\n\tcli" : "=r"(flags) : : "memory");
     return flags;
+}
+
+// Whether interrupts are enabled: RFLAGS.IF, bit 9.
+static inline bool arch_interrupts_enabled(void) {
+    uint64_t flags;
+    __asm__ volatile("pushfq\n\tpopq %0" : "=r"(flags));
+    return (flags & (1 << 9)) != 0;
 }
 
 // Enables interrupts again if RFLAGS.IF (bit 9) was set when
