@@ -72,6 +72,7 @@ choosing the folder is the choice of architecture.
   | `static func mapRAM(_ range: MemoryRange) -> UInt` | Maps `range`, in whole 2 MiB pages above `mappedMemory`, one to one as cached memory, with tables from `pageTablePool`. Returns where it stopped, which is before `range.end` only if the pool ran out |
   | `static func start(bootArgument: UInt) -> BootMemory` | Panics if the CPU isn't in the state the kernel expects, reads what the boot loader passed, and returns the RAM it reported and what's reserved in it, including the boot loader's own data |
   | `static func write(_ byte: UInt8)` | Writes one byte to the serial port |
+  | `static func startSerialInput()` | Turns on the serial port's receive interrupt, whose handler gives each byte to `Console.received(_:)`, and takes any bytes already waiting. Called once, after `startInterrupts()` and `Console.prepareInput()` |
   | `static func powerOff() -> Never` | Turns the machine off |
   | `static func halt() -> Never` | Stops the current core for good |
   | `static func startInterrupts()` | Sets up the interrupt controller, routes the console UART's interrupt to this core, and enables interrupts. Called once, after the page allocator is set up |

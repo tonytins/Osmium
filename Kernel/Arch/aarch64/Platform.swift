@@ -60,6 +60,48 @@ enum Platform {
         mmio_write32(uartAddress, UInt32(byte))
     }
 
+    // PL011 receive registers, from its Technical Reference Manual.
+    private static let uartFlags: UInt = 0x18                // UARTFR
+    private static let uartControl: UInt = 0x30              // UARTCR
+    private static let interruptMask: UInt = 0x38            // UARTIMSC
+    private static let interruptClear: UInt = 0x44           // UARTICR
+    /// UARTFR.RXFE: the receive FIFO, or holding register, is empty.
+    private static let receiveEmpty: UInt32 = 1 << 4
+    /// The receive (RXIM/RXIC, bit 4) and receive timeout (RTIM/RTIC,
+    /// bit 6) interrupts. The timeout one fires when the FIFO holds fewer
+    /// bytes than its trigger level and no more arrive.
+    private static let receiveInterrupts: UInt32 = (1 << 4) | (1 << 6)
+
+    /// Turns on the PL011's receive interrupts, so each byte that arrives
+    /// reaches `Console.received(_:)`. Call it once, after
+    /// `startInterrupts()` and `Console.prepareInput()`. Bytes that
+    /// arrived before are taken now.
+    static func startSerialInput() {
+        withInterruptsDisabled {
+            // UARTCR: UARTEN (bit 0) and RXE (bit 9), which the PL011's
+            // manual requires for it to receive. QEMU leaves UARTEN clear
+            // and receives anyway; a real PL011 wouldn't.
+            let control = mmio_read32(uartAddress + uartControl)
+            mmio_write32(uartAddress + uartControl, control | (1 << 0) | (1 << 9))
+            let mask = mmio_read32(uartAddress + interruptMask)
+            mmio_write32(uartAddress + interruptMask, mask | receiveInterrupts)
+            receiveSerialInput()
+        }
+    }
+
+    /// Clears the PL011's receive interrupts, then hands every byte waiting
+    /// in it to the console. Called from `arch_interrupt` for the console's
+    /// interrupt. Clearing first matters: a byte that arrives while this
+    /// drains raises the interrupt again, where clearing last would wipe
+    /// its interrupt and strand it. UARTDR's bits 11:8 are error flags,
+    /// which are dropped with the byte's high bits.
+    static func receiveSerialInput() {
+        mmio_write32(uartAddress + interruptClear, receiveInterrupts)
+        while mmio_read32(uartAddress + uartFlags) & receiveEmpty == 0 {
+            Console.received(UInt8(truncatingIfNeeded: mmio_read32(uartAddress)))
+        }
+    }
+
     /// Maps `range` one to one as normal memory in the boot map's level 1
     /// table, with 1 GiB blocks where a whole GiB fits and 2 MiB level 2
     /// blocks elsewhere, and returns where mapping stopped: `range.end`,

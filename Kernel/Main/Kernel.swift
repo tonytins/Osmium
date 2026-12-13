@@ -68,6 +68,7 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write(", each over a guard page\n")
 
     Platform.startInterrupts()
+    Platform.startSerialInput()
     Platform.startTimer(ticksPerSecond: Clock.ticksPerSecond)
     Console.write("Timer ticking at ")
     Console.write(decimal: Clock.ticksPerSecond)

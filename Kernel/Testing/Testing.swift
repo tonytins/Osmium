@@ -24,6 +24,7 @@ func kmain(_ bootArgument: UInt) -> Never {
     Threads.setUp()
     Console.prepareInput()
     Platform.startInterrupts()
+    Platform.startSerialInput()
     Platform.startTimer(ticksPerSecond: Clock.ticksPerSecond)
     var run = TestRun(memory: memory, reachable: reachable)
     Suite.run(&run)

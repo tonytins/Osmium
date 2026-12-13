@@ -15,7 +15,8 @@ results, and CI runs them on every push and pull request.
 
 The kernel maps all its RAM and has a heap, so it can use classes, `Array`,
 and `String`. Interrupts are on, a timer ticks 100 times a second for its
-uptime and `sleep`, and an unexpected interrupt panics, but there's no
+uptime and `sleep`, what arrives on the serial port is kept for a
+thread to read, and an unexpected interrupt panics, but there's no
 second core yet. See
 [Current limits](docs/architecture.md#current-limits), and the
 [roadmap](docs/ROADMAP.md) for what's next.
@@ -74,6 +75,7 @@ PASS Paging: 10 of 10 tests passed
 PASS Preemption: 5 of 5 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS SchedulingPolicy: 7 of 7 tests passed
+PASS SerialInput: 3 of 3 tests passed
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)

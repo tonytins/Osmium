@@ -131,8 +131,9 @@ enum GIC {
 
 extension Platform {
     /// Sets up the GIC, routes the console's interrupt to this core, and
-    /// unmasks IRQs. Call it once, after `start`. Until the console's
-    /// receive interrupt is turned on, the UART raises none.
+    /// unmasks IRQs. Call it once, after `start`. Until
+    /// `startSerialInput()` turns the UART's receive interrupts on, it
+    /// raises none.
     static func startInterrupts() {
         GIC.start()
         routeDeviceInterrupt(consoleInterrupt)
@@ -200,6 +201,11 @@ func handleInterrupt() {
         // back until the thread runs again, and until then the GIC would
         // hold back every interrupt of this one's priority or lower.
         Threads.preemptIfDue()
+        return
+    }
+    if id == Platform.consoleInterrupt.id {
+        Platform.receiveSerialInput()
+        GIC.endInterrupt(acknowledged)
         return
     }
     #if KERNEL_TESTS

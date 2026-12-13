@@ -382,8 +382,7 @@ Routing an interrupt the controller doesn't have, or finding no I/O
 APIC, stops the kernel with `KERNEL PANIC: Can't route a device's
 interrupt.` and a line saying which, as the `BadInterruptRoute` suite
 checks. The `InterruptRouting` suite checks the console's interrupt as
-each controller holds it. The UARTs raise nothing yet, since their
-receive interrupts are off.
+each controller holds it.
 
 Each architecture sends every interrupt to `arch_interrupt` in its
 `Interrupts.swift`, on the stack of the code it interrupted, with
@@ -401,7 +400,8 @@ through them when that thread runs again. The end of interrupt has to
 come first: until it does, the GIC or the local APIC holds back other
 interrupts, the next tick included.
 
-The timer's interrupt is the only one the real kernel expects. Test
+The real kernel expects the timer's interrupt and the console UART's,
+whose handler gives each byte received to the console. Test
 kernels also take one a suite sends itself, through
 `Platform.sendTestInterrupt()`, which runs `TestInterrupt.handler` so a
 suite can run code in an interrupt handler: software-generated
@@ -505,8 +505,23 @@ interrupts are on. It's the boot's first heap allocation; writing to the
 console still needs no heap. `Console.received(_:)` adds a byte, and counts it in
 `Console.droppedInput` if the queue is full, and `Console.read()` blocks
 until there's a byte to take. Bytes come as sent, with no echo or line
-editing. Nothing receives from the UARTs yet, so for now only tests call
-`received`; the `ConsoleInput` suite does, from the test interrupt.
+editing. The `ConsoleInput` suite checks the queue, from the test
+interrupt.
+
+`Platform.startSerialInput()`, which `kmain` calls once interrupts are
+on, turns on the UART's receive interrupt, and its handler hands every
+byte waiting to `Console.received(_:)`:
+
+- **aarch64**: the PL011's receive and receive-timeout interrupts
+  (`UARTIMSC` bits 4 and 6), with `UARTEN` and `RXE` set in `UARTCR`. The
+  handler clears the interrupts before it drains the UART, since a byte
+  that arrives while it drains must raise them again.
+- **x86_64**: COM1's received-data interrupt (`IER` bit 0), with its FIFO
+  on and a trigger level of one byte, and `OUT2` set in `MCR`, which a PC
+  needs to pass the interrupt on.
+
+The `SerialInput` suite reads a line `osmium-test` sends, and checks what
+happens when more arrives than the queue holds.
 
 The same interrupt counts each tick against the thread that was
 running, which `Threads.ticksRun(of:)` reports, a measure of the

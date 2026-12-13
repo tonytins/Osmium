@@ -46,6 +46,7 @@ PASS Paging: 10 of 10 tests passed
 PASS Preemption: 5 of 5 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS SchedulingPolicy: 7 of 7 tests passed
+PASS SerialInput: 3 of 3 tests passed
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)

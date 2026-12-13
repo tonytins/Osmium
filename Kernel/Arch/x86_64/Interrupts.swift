@@ -103,8 +103,8 @@ extension Platform {
     /// Masks the legacy PIC and the local APIC's LINT0 pin, which carries
     /// the PIC's interrupts, turns the local APIC on, routes COM1's line
     /// through the I/O APIC, and enables interrupts. Call it once, after
-    /// `start`. Until COM1's receive interrupt is turned on, it raises
-    /// none.
+    /// `start`. Until `startSerialInput()` turns COM1's receive interrupt
+    /// on, it raises none.
     static func startInterrupts() {
         maskLegacyPIC()
         // LVT mask, bit 16.
@@ -220,6 +220,11 @@ func handleInterrupt(vector: UInt) {
         // back until the thread runs again, and until then the local APIC
         // would hold back every interrupt below this one's priority.
         Threads.preemptIfDue()
+        return
+    }
+    if vector == Platform.com1Vector {
+        Platform.receiveSerialInput()
+        Platform.endInterrupt()
         return
     }
     #if KERNEL_TESTS

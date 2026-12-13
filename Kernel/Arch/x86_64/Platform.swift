@@ -127,6 +127,43 @@ enum Platform {
         port_write8(0x3F8, byte)
     }
 
+    // COM1's 16550 registers, from the PC16550D datasheet.
+    private static let receiveBuffer: UInt16 = 0x3F8          // RBR, with DLAB clear
+    private static let interruptEnable: UInt16 = 0x3F9        // IER, with DLAB clear
+    private static let fifoControl: UInt16 = 0x3FA            // FCR, write only
+    private static let lineControl: UInt16 = 0x3FB            // LCR
+    private static let modemControl: UInt16 = 0x3FC           // MCR
+    private static let lineStatus: UInt16 = 0x3FD             // LSR
+
+    /// Turns on COM1's received-data interrupt, so each byte that arrives
+    /// reaches `Console.received(_:)`. Call it once, after
+    /// `startInterrupts()` and `Console.prepareInput()`. Bytes that
+    /// arrived before are taken now.
+    static func startSerialInput() {
+        withInterruptsDisabled {
+            // LCR bit 7 (DLAB) clear, so 0x3F8 and 0x3F9 are RBR and IER.
+            port_write8(lineControl, port_read8(lineControl) & ~(1 << 7))
+            // FCR: enable the FIFOs (bit 0), with a trigger level of one
+            // byte (bits 7:6 of 0), so every byte raises the interrupt.
+            port_write8(fifoControl, 1 << 0)
+            // MCR bit 3, OUT2, which a PC needs to let COM1's interrupt
+            // out to its line.
+            port_write8(modemControl, port_read8(modemControl) | (1 << 3))
+            // IER bit 0: received data available.
+            port_write8(interruptEnable, 1 << 0)
+            receiveSerialInput()
+        }
+    }
+
+    /// Hands every byte waiting in COM1 to the console, which also clears
+    /// its received-data interrupt. Called from `arch_interrupt` for
+    /// `com1Vector`. LSR bit 0 (DR) says a byte is waiting.
+    static func receiveSerialInput() {
+        while port_read8(lineStatus) & (1 << 0) != 0 {
+            Console.received(port_read8(receiveBuffer))
+        }
+    }
+
     /// Enters ACPI sleep state S5 by writing SLP_EN (bit 13) with SLP_TYP 0
     /// to the PM1a control register (ACPI spec section 4.8.3.2.1). The
     /// values fit QEMU's q35 machine with SeaBIOS, which puts the PM

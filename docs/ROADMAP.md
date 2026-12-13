@@ -147,7 +147,7 @@ copied from it.
 
 **0.3.3xx, serial input**
 
-- [ ] Receive interrupts on the PL011 and COM1, into a queue.
+- [x] Receive interrupts on the PL011 and COM1, into a queue.
 - [x] `osmium-test` feeds a suite's input to QEMU's serial port once the
   kernel says it's ready.
 
@@ -219,6 +219,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | The serial port receives, completing 0.3.3xx, serial input. `Platform.startSerialInput()` turns on the PL011's receive and receive-timeout interrupts, and COM1's received-data interrupt, and each handler hands every byte waiting to `Console.received(_:)`, which `Console.read()` takes from. A new `SerialInput` suite reads a line `osmium-test` sends, and checks that what the queue can't hold is dropped and counted while the rest stays in order. It passes under QEMU 11.1 on macOS and 8.2 on Ubuntu. |
 | 2026-12-13 | minor | Device interrupts are routed. aarch64 reads the console's interrupt from the device tree (`<0 1 4>` on `virt`, GIC ID 33) and the GIC sends it to this core with its trigger; x86_64 maps the I/O APIC at q35's `0xFEC00000`, checks its version register, and sends COM1's ISA line 4 to vector 80. A device interrupt the controller doesn't have panics with `Can't route a device's interrupt.`, which a new `BadInterruptRoute` suite checks, and a new `InterruptRouting` suite checks the routing as the controllers hold it. The `DeviceTree` suite gains a fixture, `interrupts.dts`, for consoles whose interrupts it refuses. By my decision, a suite's `input` file uses Unix line endings. |
 | 2026-12-13 | minor | `osmium-test` sends a suite its input. A suite with an `input` file in its folder calls `context.askForInput()`, which writes the new protocol line `SUITE WAITING FOR INPUT`; the runner, given the file with `--input`, reads QEMU's output as it arrives and sends the file, as is, to QEMU's standard input, and so the serial port, once that line comes. A suite fails if it asks without input, asks twice, or has input it never asks for. New host tests cover the cue and the parser, and a `TestRunnerTests` target runs the runner against bash scripts standing in for QEMU. Checked by hand under QEMU 11.1 on macOS and 8.2 on Ubuntu, with a suite that asked for input. |
 | 2026-12-13 | minor | 0.3.3xx begins, with `GitVersion.txt` at `0.3.300`: the console's input queue, then `osmium-test` feeding input, then routing device interrupts, with x86_64's I/O APIC, then receiving on the PL011 and COM1. The console now keeps received bytes in a 256-byte `BoundedQueue`, made at boot, which `Console.read()` takes from and `Console.received(_:)` adds to, counting what it drops; a new `ConsoleInput` suite checks it from the test interrupt. By my decision, 0.4's ideas are marked as points to discuss when it's planned. |
