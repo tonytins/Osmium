@@ -5,7 +5,8 @@ nonisolated(unsafe) private var isPanicking = false
 /// Stops the kernel with a message. Use it when carrying on would mean
 /// running with bad state.
 ///
-/// `details` writes any extra lines, such as the faulting address. A panic
+/// `details` writes any extra lines, such as the faulting address, and the
+/// last line names the thread that was running, once there are threads. A panic
 /// that starts while another is being reported, for example because the
 /// report itself faulted, halts without writing anything, so a broken
 /// console can't loop forever.
@@ -22,6 +23,7 @@ func panic(_ message: StaticString, details: () -> Void = {}) -> Never {
     Console.write(message)
     Console.write("\n")
     details()
+    Threads.writeCurrentForPanic()
     #if KERNEL_TESTS
     Platform.exitQEMU(status: 1)
     #else

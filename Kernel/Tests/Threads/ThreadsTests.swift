@@ -1,5 +1,5 @@
-/// The thread table and the stack pool it hands out, as `linker.ld` lays
-/// them out.
+/// Threads: the table and the stack pool it hands out, switching between
+/// threads, and how threads end and give their entries back.
 enum Suite {
     static let name: StaticString = "Threads"
 
@@ -31,16 +31,18 @@ enum Suite {
             context.expect(GuardedStack(guardPageHolding: thread_stacks_end_address()) == nil, "past the pool")
             context.expect(GuardedStack(guardPageHolding: kernel_image_start()) == nil, "the kernel's code")
         }
+
         run.test("the boot thread is the only one, and running") { context in
-            context.expect(Threads.current == Threads.bootThread, "the boot thread is current")
-            context.expect(Threads.state(of: Threads.bootThread) == .running, "it's running")
-            context.expect(Threads.stackSlot(of: Threads.bootThread) == nil, "on the boot stack")
-            context.expect(othersNotFree() == 0, "every other entry is free")
+            context.expect(Threads.current == Threads.boot, "the boot thread is current")
+            context.expect(Threads.state(of: Threads.boot) == .running, "it's running")
+            context.expect(Threads.name(of: Threads.boot)?.matches("boot") == true, "it's called boot")
+            context.expect(Threads.stackSlot(of: Threads.boot) == nil, "on the boot stack")
+            context.expect(threadsOtherThanBoot() == 0, "every other entry is free")
         }
 
         run.test("a started thread runs when the boot thread yields") { context in
             var ran = false
-            guard let thread = Threads.start({ ran = true }) else {
+            guard let thread = try? Threads.start(name: "once", { ran = true; return 7 }) else {
                 context.expect(false, "the thread starts")
                 return
             }
@@ -49,42 +51,61 @@ enum Suite {
             Threads.yield()
             context.expect(ran, "it ran during the yield")
             context.expect(Threads.state(of: thread) == .finished, "it finished")
-            context.expect(Threads.current == Threads.bootThread, "the boot thread runs again")
+            context.expect(Threads.current == Threads.boot, "the boot thread runs again")
+            context.expect((try? Threads.join(thread)) == .returned(status: 7), "join gives its status")
+            context.expect(Threads.state(of: thread) == nil, "joining gave its entry back")
+        }
+
+        run.test("join waits for a thread to end") { context in
+            guard let thread = try? Threads.start(name: "slow", {
+                for _ in 0..<5 {
+                    Threads.yield()
+                }
+                return 3
+            }) else {
+                context.expect(false, "the thread starts")
+                return
+            }
+            context.expect((try? Threads.join(thread)) == .returned(status: 3), "its status, after it ended")
         }
 
         run.test("a thread runs on its own stack") { context in
             var stackAddress: UInt = 0
-            guard let thread = Threads.start({
+            guard let thread = try? Threads.start(name: "stack", {
                 var local: UInt = 0
                 withUnsafeMutablePointer(to: &local) { stackAddress = UInt(bitPattern: $0) }
+                return 0
             }), let slot = Threads.stackSlot(of: thread) else {
                 context.expect(false, "the thread starts")
                 return
             }
-            Threads.yield()
+            _ = try? Threads.join(thread)
             context.expect(stackAddress > StackPool.guardPage(slot) + pageSize, "above its guard page")
             context.expect(stackAddress < StackPool.top(slot), "below its stack's top")
         }
 
         run.test("threads take turns when they yield") { context in
             var turns: [Int] = []
-            let first = Threads.start {
+            let first = try? Threads.start(name: "first") {
                 for _ in 0..<3 {
                     turns.append(1)
                     Threads.yield()
                 }
+                return 0
             }
-            let second = Threads.start {
+            let second = try? Threads.start(name: "second") {
                 for _ in 0..<3 {
                     turns.append(2)
                     Threads.yield()
                 }
+                return 0
             }
             guard let first, let second else {
                 context.expect(false, "both threads start")
                 return
             }
-            yieldUntilFinished(first, second)
+            _ = try? Threads.join(first)
+            _ = try? Threads.join(second)
             context.expect(turns == [1, 2, 1, 2, 1, 2], "they alternate")
         }
 
@@ -94,46 +115,173 @@ enum Suite {
             // one another before checking them, so each switch has to put
             // back what the others overwrote.
             var survived = (first: UInt64(0), second: UInt64(0))
-            let first = Threads.start { survived.first = registers_survive_switch(0xA1A1_0000_0000_0001, yieldFromAssembly) }
-            let second = Threads.start { survived.second = registers_survive_switch(0xB2B2_0000_0000_0002, yieldFromAssembly) }
+            let first = try? Threads.start(name: "first") {
+                survived.first = registers_survive_switch(0xA1A1_0000_0000_0001, yieldFromAssembly)
+                return 0
+            }
+            let second = try? Threads.start(name: "second") {
+                survived.second = registers_survive_switch(0xB2B2_0000_0000_0002, yieldFromAssembly)
+                return 0
+            }
             guard let first, let second else {
                 context.expect(false, "both threads start")
                 return
             }
             let boot = registers_survive_switch(0xC3C3_0000_0000_0003, yieldFromAssembly)
-            yieldUntilFinished(first, second)
+            _ = try? Threads.join(first)
+            _ = try? Threads.join(second)
             context.expect(boot == 1, "the boot thread's survive")
             context.expect(survived.first == 1, "the first thread's survive")
             context.expect(survived.second == 1, "the second thread's survive")
         }
 
-        run.test("a full table refuses another thread") { context in
-            // Finished threads keep their entries for now, so this takes
-            // whatever the tests before it left, and must run last.
-            var started = othersNotFree()
-            while Threads.start({}) != nil {
-                started += 1
+        run.test("names are kept, up to 32 bytes") { context in
+            context.expect(ThreadName("shell").matches("shell"), "a short name")
+            let long = ThreadName("abcdefghijklmnopqrstuvwxyz0123456789")
+            context.expect(long.matches("abcdefghijklmnopqrstuvwxyz012345"), "the first 32 bytes of a long one")
+            // 31 bytes, then "é", which is 2 bytes and doesn't fit whole.
+            let cut = ThreadName("abcdefghijklmnopqrstuvwxyz01234é")
+            context.expect(cut.matches("abcdefghijklmnopqrstuvwxyz01234"), "cut before a character that doesn't fit")
+            guard let thread = try? Threads.start(name: "named", { 0 }) else {
+                context.expect(false, "the thread starts")
+                return
             }
-            context.expect(started == Threads.capacity - 1, "every entry but the boot thread's is taken")
-            context.expect(Threads.start({}) == nil, "the next one is refused")
+            context.expect(Threads.name(of: thread)?.matches("named") == true, "a thread has the name it started with")
+            _ = try? Threads.join(thread)
         }
-    }
 
-    /// How many entries other than the boot thread's hold a thread.
-    private static func othersNotFree() -> Int {
-        var count = 0
-        for thread in 1..<Threads.capacity where Threads.state(of: thread) != .free {
-            count += 1
+        run.test("joined entries are reused, for more threads than the table holds") { context in
+            var first: ThreadID?
+            for index in 0..<(3 * Threads.capacity) {
+                guard let thread = try? Threads.start(name: "reused", { index }) else {
+                    context.expect(false, "every thread starts")
+                    return
+                }
+                if first == nil {
+                    first = thread
+                }
+                context.expect((try? Threads.join(thread)) == .returned(status: index), "each gives its own status")
+            }
+            context.expect(threadsOtherThanBoot() == 0, "every entry is free again")
+            guard let first, let again = try? Threads.start(name: "again", { 0 }) else {
+                context.expect(false, "another thread starts")
+                return
+            }
+            context.expect(again.entry == first.entry, "the same entry is used again")
+            context.expect(Threads.state(of: first) == nil, "the old ID doesn't name the new thread")
+            context.expect(Threads.name(of: first) == nil, "or its name")
+            _ = try? Threads.join(again)
         }
-        return count
-    }
 
-    /// Yields until both threads have finished.
-    private static func yieldUntilFinished(_ first: Int, _ second: Int) {
-        while Threads.state(of: first) != .finished || Threads.state(of: second) != .finished {
+        run.test("detached threads give their entries back as they end") { context in
+            var ran = 0
+            for _ in 0..<(3 * Threads.capacity) {
+                guard let thread = try? Threads.start(name: "detached", { ran += 1; return 0 }),
+                      (try? Threads.detach(thread)) != nil else {
+                    context.expect(false, "every thread starts and detaches")
+                    return
+                }
+                Threads.yield()
+                context.expect(Threads.state(of: thread) == nil, "its entry is free once it ends")
+            }
+            context.expect(ran == 3 * Threads.capacity, "every one ran")
+            context.expect(threadsOtherThanBoot() == 0, "every entry is free again")
+        }
+
+        run.test("detaching a thread that has ended gives its entry back") { context in
+            guard let thread = try? Threads.start(name: "ended", { 0 }) else {
+                context.expect(false, "the thread starts")
+                return
+            }
             Threads.yield()
+            context.expect(Threads.state(of: thread) == .finished, "it ended")
+            context.expect((try? Threads.detach(thread)) != nil, "it detaches")
+            context.expect(Threads.state(of: thread) == nil, "its entry is free")
+        }
+
+        run.test("a thread can end itself with a status") { context in
+            var after = false
+            guard let thread = try? Threads.start(name: "exits", {
+                endWithStatus(42)
+                after = true
+                return 0
+            }) else {
+                context.expect(false, "the thread starts")
+                return
+            }
+            context.expect((try? Threads.join(thread)) == .returned(status: 42), "the status it ended with")
+            context.expect(!after, "nothing after exit ran")
+        }
+
+        run.test("what can't be joined or detached is refused") { context in
+            context.expect(thrown { () throws(ThreadError) in try Threads.join(Threads.boot) } == .joiningItself, "the boot thread joining itself")
+            context.expect(thrown { () throws(ThreadError) in try Threads.detach(Threads.boot) } == .notJoinable, "detaching the boot thread")
+            var fromThread: (joinBoot: ThreadError?, joinSelf: ThreadError?) = (nil, nil)
+            guard let thread = try? Threads.start(name: "refused", {
+                fromThread.joinBoot = thrown { () throws(ThreadError) in try Threads.join(Threads.boot) }
+                fromThread.joinSelf = thrown { () throws(ThreadError) in try Threads.join(Threads.current) }
+                return 0
+            }) else {
+                context.expect(false, "the thread starts")
+                return
+            }
+            _ = try? Threads.join(thread)
+            context.expect(fromThread.joinBoot == .notJoinable, "a thread joining the boot thread")
+            context.expect(fromThread.joinSelf == .joiningItself, "a thread joining itself")
+            context.expect(thrown { () throws(ThreadError) in try Threads.join(thread) } == .noSuchThread, "joining a thread already joined")
+            context.expect(thrown { () throws(ThreadError) in try Threads.detach(thread) } == .noSuchThread, "detaching a thread already joined")
+
+            guard let detached = try? Threads.start(name: "detached", { Threads.yield(); return 0 }),
+                  (try? Threads.detach(detached)) != nil else {
+                context.expect(false, "a thread starts and detaches")
+                return
+            }
+            context.expect(thrown { () throws(ThreadError) in try Threads.join(detached) } == .notJoinable, "joining a detached thread")
+            context.expect(thrown { () throws(ThreadError) in try Threads.detach(detached) } == .notJoinable, "detaching it again")
+            while Threads.state(of: detached) != nil {
+                Threads.yield()
+            }
+        }
+
+        run.test("a full table refuses another thread") { context in
+            var started: [ThreadID] = []
+            var refusal: ThreadError?
+            while refusal == nil {
+                do throws(ThreadError) {
+                    started.append(try Threads.start(name: "filler") { 0 })
+                } catch {
+                    refusal = error
+                }
+            }
+            context.expect(refusal == .tableFull, "the table is full")
+            context.expect(started.count == Threads.capacity - 1, "every entry but the boot thread's was taken")
+            for thread in started {
+                _ = try? Threads.join(thread)
+            }
+            context.expect(threadsOtherThanBoot() == 0, "joining them all frees the table")
         }
     }
+
+    /// How many threads there are besides the boot thread.
+    private static func threadsOtherThanBoot() -> Int {
+        Threads.count - 1
+    }
+
+    /// The error `body` throws, or nil if it doesn't.
+    private static func thrown<Result>(_ body: () throws(ThreadError) -> Result) -> ThreadError? {
+        do {
+            _ = try body()
+            return nil
+        } catch {
+            return error
+        }
+    }
+}
+
+/// Ends the running thread from a function it called.
+@inline(never)
+private func endWithStatus(_ status: Int) {
+    Threads.exit(status: status)
 }
 
 /// `Threads.yield()` as a C function, for `registers_survive_switch`.

@@ -427,11 +427,31 @@ stack, and records as running with `Threads.setUp()`. Entry `n` runs on
 slot `n - 1` of the pool `linker.ld` lays out: 16 slots, each a 4 KiB
 guard page with a 32 KiB stack above it.
 
-`Threads.start(_:)` takes a closure, prepares its stack, and marks it
-ready, or returns nil if every entry is taken. Switching is cooperative
-for now: a thread runs until it calls `Threads.yield()` or its closure
-returns, and `yield` runs the next ready thread in order round the
-table, coming back to the caller when its turn comes again.
+`Threads.start(name:_:)` takes a name and a closure that returns a
+status, prepares the thread's stack, marks it ready, and returns a
+`ThreadID`, or throws `ThreadError.tableFull` if every entry is taken.
+An ID carries its entry's generation, which goes up each time the entry
+is reused, so an ID for a thread that's gone never names the one that
+took its place. Switching is cooperative for now: a thread runs until it
+calls `Threads.yield()`, `Threads.join(_:)`, or `Threads.exit(status:)`,
+or its closure returns, and the next ready thread runs, in order round
+the table.
+
+A thread that ends records how it ended, `ThreadEnd.returned(status:)`,
+and keeps its entry until another thread calls `join`, which waits for
+it to end, by yielding for now, returns how it ended, and gives the
+entry back. A thread that nothing will join can be detached with
+`Threads.detach(_:)`, and then gives its entry back itself as it ends:
+on one core, with interrupts off, nothing can start a thread on its
+stack before the switch away from it is done. `join` and `detach` throw
+`ThreadError` for a thread that's gone, a thread joining itself, and the
+boot thread or a detached thread, which can't be joined.
+
+Each thread has a name of up to 32 bytes of UTF-8, kept in the table
+rather than on the heap, and cut before a character that doesn't fit
+whole. The boot thread is called `boot`. Every panic ends with a line
+naming the thread that was running, such as `  on thread deep`, which the
+`ThreadStackOverflow` suite shows for a thread that runs out of stack.
 
 A thread that isn't running keeps a frame at the top of its stack with
 every register a function must keep, saved by `arch_switch_threads` in
@@ -471,9 +491,12 @@ pattern before yielding to one another.
   halts without a message, like any panic during a panic.
 - **No second core.** Only the first core runs.
 - **Threads only switch when they yield.** Nothing preempts a thread, so
-  one that never calls `Threads.yield()` keeps the core. A thread that
-  ends keeps its entry and stack, so 16 threads can be started in all,
-  and there's no way yet to wait for one to end or read how it ended.
+  one that never calls `Threads.yield()` keeps the core, and `join` waits
+  by yielding rather than sleeping until the thread ends. Two threads
+  joining each other wait forever. A thread that ends without being
+  joined or detached keeps its entry, so 16 such threads fill the table.
+  A thread that calls `Threads.exit(status:)` from inside other calls
+  releases nothing those calls held.
 - **One fixed tick rate.** The timer ticks 100 times a second, whether
   anything needs it or not, so nothing can wait for less than 10 ms, and
   `sleep` may last up to 10 ms longer than asked. `sleep` rests the core

@@ -169,9 +169,11 @@ When something goes wrong, the kernel prints a panic and stops:
 KERNEL PANIC: Swift runtime trap: a precondition, overflow, or bounds check failed
   at 0x0000000040081634
   ESR_EL1 0x00000000f2000001
+  on thread boot
 ```
 
-The first line says what happened. A Swift runtime trap is the most common
+The first line says what happened, and the last names the thread that
+was running. A Swift runtime trap is the most common
 cause: a failed `precondition`, an integer overflow, or an index out of
 range. `at` is the address of the instruction that was running. Turn it into
 a source line with `llvm-symbolizer`, from the same toolchain, and the kernel
@@ -194,6 +196,9 @@ The other lines are the registers that describe the exception:
 | x86_64 | `vector` | Exception number, such as 6 (invalid opcode) or 14 (page fault) |
 | x86_64 | `error code` | What the CPU pushed with the exception, or 0 |
 | x86_64 | `CR2` | For a page fault, the address the code tried to reach |
+
+A stack overflow adds a line saying which stack ran out: the boot stack,
+the exception stack, or a thread stack by its slot in the pool.
 
 A panic halts the kernel, so QEMU keeps running until you quit it. In a test
 kernel, a panic stops QEMU instead.
