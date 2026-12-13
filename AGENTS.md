@@ -88,9 +88,14 @@ suite doesn't show that the real kernel still boots.
   understanding improves.
 - **Ask when a decision is open**, and explain the reasoning behind what you
   suggest.
-- **Keep it simple.** The simplest approach that matches what the hardware
-  and the operating system actually do wins. Don't add machinery for a
-  feature the roadmap doesn't have yet.
+- **Keep it simple, which isn't always the most literal.** The simplest
+  approach is the one that's easiest to understand, change, and get
+  right, matched to what the hardware and the operating system actually
+  do. That isn't always the least code or the most direct first version:
+  a small interface that keeps a policy apart from the mechanism under
+  it, a table in place of a chain of branches, or a shape a mature system
+  such as Haiku has already proven can be simpler to live with. Don't add
+  machinery for a feature the roadmap doesn't have yet.
 - **Say what you're unsure of**: assumptions, unverified behavior, and what
   needs testing, such as real hardware.
 
