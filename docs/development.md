@@ -99,14 +99,15 @@ architecture's `arch.mk`.
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on x86_64 (QEMU q35)
-Kernel image 0x0000000000100000 to 0x0000000000130000 (192 KiB)
+Kernel image 0x0000000000100000 to 0x0000000000131000 (196 KiB)
 Memory 0x0000000000000000 to 0x000000000009fc00 (639 KiB)
 Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)
 Reserved 0x0000000000001580 to 0x00000000000015b8 (1 KiB): PVH start_info
 Reserved 0x00000000000015c8 to 0x00000000000016a0 (1 KiB): PVH memory map
 Reserved 0x0000000000000000 to 0x0000000000100000 (1 MiB): first 1 MiB, for the BIOS
-Usable 0x0000000000130000 to 0x0000000007fdf000 (129724 KiB)
-Pages 32423 free (129692 KiB), 8 holding the page allocator's records
+Usable 0x0000000000131000 to 0x0000000007fdf000 (129720 KiB)
+Pages 32422 free (129688 KiB), 8 holding the page allocator's records
+Timer ticking at 100 Hz
 Nothing left to do. Powering off.
 ```
 

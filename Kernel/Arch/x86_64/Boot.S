@@ -366,6 +366,106 @@ fault_on_stack:
     push    %rax
     jmp     arch_halt
 
+// void scramble_caller_saved_registers(void): overwrite every register the
+// SysV ABI lets a function change: rax, rcx, rdx, rsi, rdi, r8 to r11, and
+// xmm0 to xmm15. Test kernels call it at the start of every interrupt, so
+// a register the interrupt path forgot to save is always lost, not only
+// when the handler happens to use it. --gc-sections drops it from the
+// kernel.
+    .section .text.scramble_caller_saved_registers, "ax"
+    .global scramble_caller_saved_registers
+scramble_caller_saved_registers:
+    movabs  $0x5A5A5A5A5A5A5A5A, %rax
+    .irp    n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    movq    %rax, %xmm\n
+    punpcklqdq %xmm\n, %xmm\n
+    .endr
+    .irp    reg, rcx, rdx, rsi, rdi, r8, r9, r10, r11
+    mov     %rax, %\reg
+    .endr
+    ret
+
+// uint64_t registers_survive_interrupts(uint64_t iterations): fill every
+// general-purpose register but rcx and rsp, and both halves of xmm0 to
+// xmm15, with patterns, count rcx down from iterations, then return 1 if
+// every one still holds its pattern, or 0 if not, for the Timer suite.
+// Ticks arrive during the count, so a register the interrupt path forgot
+// to save shows up here. Only test kernels call it, and --gc-sections
+// drops it from the kernel.
+    .macro  fill_register reg, n
+    movabs  $(0xA500000000000000 + \n), %\reg
+    .endm
+    .macro  check_register reg, n
+    movabs  $(0xA500000000000000 + \n), %rcx
+    cmp     %rcx, %\reg
+    jne     2f
+    .endm
+
+    .section .text.registers_survive_interrupts, "ax"
+    .global registers_survive_interrupts
+registers_survive_interrupts:
+    push    %rbx
+    push    %rbp
+    push    %r12
+    push    %r13
+    push    %r14
+    push    %r15
+    mov     %rdi, %rcx
+    .irp    n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    mov     $(0x100 + \n), %eax
+    movq    %rax, %xmm\n
+    punpcklqdq %xmm\n, %xmm\n
+    .endr
+    fill_register rax, 1
+    fill_register rbx, 2
+    fill_register rdx, 3
+    fill_register rsi, 4
+    fill_register rdi, 5
+    fill_register rbp, 6
+    fill_register r8, 8
+    fill_register r9, 9
+    fill_register r10, 10
+    fill_register r11, 11
+    fill_register r12, 12
+    fill_register r13, 13
+    fill_register r14, 14
+    fill_register r15, 15
+1:  dec     %rcx
+    jnz     1b
+    check_register rax, 1
+    check_register rbx, 2
+    check_register rdx, 3
+    check_register rsi, 4
+    check_register rdi, 5
+    check_register rbp, 6
+    check_register r8, 8
+    check_register r9, 9
+    check_register r10, 10
+    check_register r11, 11
+    check_register r12, 12
+    check_register r13, 13
+    check_register r14, 14
+    check_register r15, 15
+    .irp    n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    movq    %xmm\n, %rcx
+    cmp     $(0x100 + \n), %rcx
+    jne     2f
+    pshufd  $0x4E, %xmm\n, %xmm\n
+    movq    %xmm\n, %rcx
+    cmp     $(0x100 + \n), %rcx
+    jne     2f
+    .endr
+    mov     $1, %eax
+    jmp     3f
+2:  xor     %eax, %eax
+3:  pop     %r15
+    pop     %r14
+    pop     %r13
+    pop     %r12
+    pop     %rbp
+    pop     %rbx
+    ret
+
     .section .rodata
 no_long_mode_message:
     .asciz  "KERNEL PANIC: This CPU doesn't support 64-bit long mode.\r\n"

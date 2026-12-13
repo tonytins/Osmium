@@ -8,7 +8,7 @@ extension Platform {
 
     // Local APIC register offsets.
     private static let taskPriority: UInt = 0x080            // TPR
-    static let endOfInterrupt: UInt = 0x0B0                  // EOI
+    private static let endOfInterrupt: UInt = 0x0B0          // EOI
     private static let spuriousInterrupt: UInt = 0x0F0       // SVR
     private static let interruptCommand: UInt = 0x300        // ICR, low half
     private static let localInterrupt0: UInt = 0x350         // LVT LINT0
@@ -25,6 +25,12 @@ extension Platform {
         // SVR bit 8 turns the APIC on; bits 7:0 are the spurious vector.
         mmio_write32(localAPIC + spuriousInterrupt, (1 << 8) | UInt32(spuriousVector))
         arch_enable_interrupts()
+    }
+
+    /// Tells the local APIC the interrupt in service is handled, by
+    /// writing 0 to its EOI register.
+    static func endInterrupt() {
+        mmio_write32(localAPIC + endOfInterrupt, 0)
     }
 
     /// Waits until an interrupt arrives, with `hlt`.
@@ -73,9 +79,19 @@ extension Platform {
 /// interrupt nothing expects, which panics.
 @_cdecl("arch_interrupt")
 func handleInterrupt(vector: UInt) {
+    #if KERNEL_TESTS
+    // Lose every register the entry code didn't save, so the Timer suite
+    // catches one it forgot.
+    scramble_caller_saved_registers()
+    #endif
     // A spurious interrupt isn't in service, so it takes no EOI
     // (section 11.9).
     guard vector != Platform.spuriousVector else {
+        return
+    }
+    if vector == APICTimer.vector {
+        Clock.tick()
+        Platform.endInterrupt()
         return
     }
     panic("Unexpected interrupt") {

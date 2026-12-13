@@ -72,6 +72,16 @@ void arch_page_tables_changed(void);
 // the BadStack suite. From Boot.S; only test kernels link it.
 _Noreturn void fault_on_stack(uintptr_t stack_pointer);
 
+// Fills every general-purpose and SIMD register it may use with a pattern,
+// counts `iterations` down, and returns 1 if every register still holds
+// its pattern, or 0 if an interrupt changed one, for the Timer suite.
+// From Boot.S; only test kernels link it.
+uint64_t registers_survive_interrupts(uint64_t iterations);
+
+// Overwrites every register a function may change, for test kernels'
+// interrupt handlers. From Boot.S; only test kernels link it.
+void scramble_caller_saved_registers(void);
+
 // Test fixtures, from Testing/Fixtures.S. Only test kernels link them.
 static inline uintptr_t fixture_virt_dtb_address(void) {
     extern char fixture_virt_dtb[];
@@ -123,6 +133,30 @@ static inline void arch_enable_interrupts(void) {
 // Waits for an interrupt, or returns at once if one is already pending.
 static inline void arch_wait_for_interrupt(void) {
     __asm__ volatile("wfi" : : : "memory");
+}
+
+// The generic timer's EL1 virtual timer (Arm ARM D11.2): its frequency in
+// Hz (CNTFRQ_EL0), its count (CNTVCT_EL0, after an isb so the read isn't
+// taken early), and its compare value and control (CNTV_CVAL_EL0 and
+// CNTV_CTL_EL0).
+static inline uint64_t arch_timer_frequency(void) {
+    uint64_t value;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(value));
+    return value;
+}
+
+static inline uint64_t arch_timer_count(void) {
+    uint64_t value;
+    __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(value) : : "memory");
+    return value;
+}
+
+static inline void arch_timer_set_deadline(uint64_t count) {
+    __asm__ volatile("msr cntv_cval_el0, %0\n\tisb" : : "r"(count) : "memory");
+}
+
+static inline void arch_timer_set_control(uint64_t value) {
+    __asm__ volatile("msr cntv_ctl_el0, %0\n\tisb" : : "r"(value) : "memory");
 }
 
 uint64_t arch_current_el(void);

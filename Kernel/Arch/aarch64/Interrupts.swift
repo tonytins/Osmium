@@ -22,7 +22,7 @@ enum GIC {
     private static let cpuControl: UInt = 0x000              // GICC_CTLR
     private static let priorityMask: UInt = 0x004            // GICC_PMR
     private static let acknowledge: UInt = 0x00C             // GICC_IAR
-    static let endOfInterrupt: UInt = 0x010                  // GICC_EOIR
+    private static let endOfInterrupt: UInt = 0x010          // GICC_EOIR
 
     /// The priority every interrupt gets. Lower is more urgent, and an
     /// interrupt reaches the CPU only if its priority is below the mask.
@@ -57,11 +57,22 @@ enum GIC {
         mmio_read32(cpuInterface + acknowledge)
     }
 
+    /// Lets interrupt `id` through to this core.
+    static func enable(_ id: UInt32) {
+        mmio_write32(distributor + setEnable + UInt(id / 32) * 4, 1 << (id % 32))
+    }
+
+    /// Tells the GIC the interrupt that `acknowledgeInterrupt` returned is
+    /// handled, so it can send that one again.
+    static func endInterrupt(_ acknowledged: UInt32) {
+        mmio_write32(cpuInterface + endOfInterrupt, acknowledged)
+    }
+
     #if KERNEL_TESTS
     /// Sends software-generated interrupt `id`, 0 to 15, to this core
     /// alone (GICD_SGIR.TargetListFilter, bits 25:24, of 0b10).
     static func sendToSelf(_ id: UInt32) {
-        mmio_write32(distributor + setEnable, 1 << id)
+        enable(id)
         mmio_write32(distributor + softwareInterrupt, (0b10 << 24) | id)
     }
     #endif
@@ -93,11 +104,21 @@ extension Platform {
 /// nothing expects, which panics.
 @_cdecl("arch_interrupt")
 func handleInterrupt() {
+    #if KERNEL_TESTS
+    // Lose every register the entry code didn't save, so the Timer suite
+    // catches one it forgot.
+    scramble_caller_saved_registers()
+    #endif
     let acknowledged = GIC.acknowledgeInterrupt()
     let id = acknowledged & 0x3FF
     // A spurious interrupt, which the GIC sends when the one it signaled
     // was taken back. It isn't acknowledged, so it takes no EOI.
     guard id < 1020 else {
+        return
+    }
+    if id == GenericTimer.interruptID {
+        GenericTimer.handleTick()
+        GIC.endInterrupt(acknowledged)
         return
     }
     panic("Unexpected interrupt") {

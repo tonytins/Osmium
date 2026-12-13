@@ -165,7 +165,7 @@ Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)
 Reserved 0x0000000000001580 to 0x00000000000015b8 (1 KiB): PVH start_info
 Reserved 0x00000000000015c8 to 0x00000000000016a0 (1 KiB): PVH memory map
 Reserved 0x0000000000000000 to 0x0000000000100000 (1 MiB): first 1 MiB, for the BIOS
-Usable 0x0000000000130000 to 0x0000000007fdf000 (129724 KiB)
+Usable 0x0000000000131000 to 0x0000000007fdf000 (129720 KiB)
 ```
 
 With more than about 2 GiB, `q35` puts the rest above 4 GiB, as a third
@@ -214,7 +214,7 @@ than losing some of it.
 | Exception stack | 16 KiB, after the stack and a 4 KiB guard page | 16 KiB, after the stack and a 4 KiB guard page |
 | Boot map | 16 KiB in `.bss`: devices, and 1 GiB of RAM, its first 4 MiB in 4 KiB pages | 20 KiB in `.bss`: the first 1 GiB, its first 4 MiB in 4 KiB pages |
 | Page table pool | 4 level 2 tables, 16 KiB | 15 page directories, 60 KiB |
-| Image size, with stacks | 152 KiB | 192 KiB |
+| Image size, with stacks | 152 KiB | 196 KiB |
 
 The kernel must end within the first 4 MiB of RAM, which `linker.ld`
 checks, since that's what the boot map maps in 4 KiB pages.
@@ -372,11 +372,36 @@ through: x0 to x18, x29, x30, all of v0 to v31, FPSR, FPCR, `ELR_EL1`, and
 `SPSR_EL1` on aarch64, and the nine caller-saved registers and the
 `fxsave` state on x86_64. The return is `eret` or `iretq`.
 
-Nothing is expected yet, so every interrupt panics with
+The timer's interrupt is the only one expected. Any other panics with
 `KERNEL PANIC: Unexpected interrupt` and its GIC interrupt ID or vector,
 as the `UnexpectedInterrupt` suite checks by sending the core one, except
 spurious interrupts, which both controllers send by design and which are
 ignored: GIC IDs 1020 to 1023, and vector 255.
+
+### The timer
+
+Right after interrupts, `Platform.startTimer(ticksPerSecond:)` starts a
+timer ticking 100 times a second, `Clock.ticksPerSecond`, and the boot
+prints `Timer ticking at 100 Hz`. Each tick's interrupt adds one to
+`Clock.ticks` in `Kernel/Core/Clock.swift`, an atomic from the
+toolchain's Embedded `Synchronization` module, so code waiting for a
+tick reads it again each time.
+
+- **aarch64**: the generic timer's EL1 virtual timer, GIC interrupt ID 27,
+  at the frequency `CNTFRQ_EL0` gives. Each tick sets
+  the next deadline one interval after the last in `CNTV_CVAL_EL0`, so the
+  time handling takes doesn't add up.
+- **x86_64**: the local APIC's timer, in periodic mode on vector 48. Its
+  rate isn't given anywhere QEMU's default CPU reports, so the boot counts
+  how far it gets while the PIT's channel 2, which runs at a fixed
+  1.193182 MHz, counts 50 ms, and sets its period from that.
+
+`Platform.waitForTick()` waits for the next tick, and panics with
+`KERNEL PANIC: The timer isn't ticking.` if none comes in about ten
+ticks' time, measured by something that runs without interrupts: the
+generic timer's count, or the PIT. The boot waits for the first tick this
+way, so a timer that never fires stops the boot instead of hanging
+whatever waits for it later. The `StoppedTimer` suite checks the panic.
 
 ## Current limits
 
@@ -389,8 +414,11 @@ ignored: GIC IDs 1020 to 1023, and vector 255.
   frame is larger than 4 KiB can step over the guard page and write
   below it unnoticed. An overflow of the exception stack during a panic
   halts without a message, like any panic during a panic.
-- **No timers or second core.** Interrupts are on, but nothing sends one
-  yet, and only the first core runs.
+- **No second core.** Only the first core runs.
+- **One fixed tick rate.** The timer ticks 100 times a second, whether
+  anything needs it or not, so nothing can wait for less than 10 ms. The
+  x86_64 timer is measured once at boot, against QEMU's PIT; a machine
+  without one stops with a panic saying the PIT didn't finish.
 - **QEMU only.** The power-off methods, x86_64's COM1, and the load
   addresses are QEMU's `virt` and `q35` machines. Nothing has run on real
   hardware, and there's no ACPI parsing.

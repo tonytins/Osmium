@@ -29,7 +29,9 @@ choosing the folder is the choice of architecture.
   exception handler runs on the exception stack without touching the stack that faulted, so a bad stack
   pointer is still reported, and calls `arch_exception`. Test kernels call
   `fault_on_stack`, which moves the stack pointer to the given address and
-  writes to the stack, for the `BadStack` suite. It also defines
+  writes to the stack, for the `BadStack` suite, and also
+  `scramble_caller_saved_registers` and `registers_survive_interrupts`,
+  for the `Timer` suite. It also defines
   `boot_page_table`, the table `mapRAM` adds to, and `page_table_pool` to
   `page_table_pool_end`, zeroed 4 KiB tables for it, and
   `arch_page_tables_changed`, which makes added entries take effect.
@@ -40,9 +42,11 @@ choosing the folder is the choice of architecture.
   `panic` with a description and the faulting address. A Swift runtime
   trap should say so, since it's the most common cause.
 - `Interrupts.swift`: `arch_interrupt`, exported with `@_cdecl`, which
-  returns for a spurious interrupt and panics with
-  `Unexpected interrupt` for any other, and the interrupt controller's
-  setup, in an extension of `Platform`.
+  returns for a spurious interrupt, calls `Clock.tick()` for the timer's,
+  and panics with `Unexpected interrupt` for any other, and the interrupt
+  controller's setup, in an extension of `Platform`. In test kernels it
+  calls `scramble_caller_saved_registers` first.
+- `Timer.swift`: the timer, and its members of `Platform`.
 - `Platform.swift`: an `enum Platform` with these members, which
   `Kernel/Core/` calls:
 
@@ -59,7 +63,10 @@ choosing the folder is the choice of architecture.
   | `static func halt() -> Never` | Stops the current core for good |
   | `static func startInterrupts()` | Sets up the interrupt controller and enables interrupts. Called once, after the page allocator is set up |
   | `static func waitForInterrupt()` | Waits until an interrupt arrives (`wfi`, `hlt`) |
+  | `static func startTimer(ticksPerSecond: UInt)` | Starts a timer whose interrupt calls `Clock.tick()` that often, then calls `waitForTick()`. Called once, after `startInterrupts()` |
+  | `static func waitForTick()` | Waits for the next tick, and calls `timerIsntTicking()` if none comes within about ten ticks' time, measured without interrupts |
   | `static func exitQEMU(status: UInt8) -> Never` | Stops QEMU with an exit status; test kernels only |
   | `static func interruptSelf()` | Sends this core an interrupt that nothing handles; test kernels only |
+  | `static func stopTimer()` | Stops the timer interrupting; test kernels only |
 
 If a folder is missing a member, the build fails with an error naming it.

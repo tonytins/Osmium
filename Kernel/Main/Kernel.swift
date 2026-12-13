@@ -60,6 +60,10 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write(" holding the page allocator's records\n")
 
     Platform.startInterrupts()
+    Platform.startTimer(ticksPerSecond: Clock.ticksPerSecond)
+    Console.write("Timer ticking at ")
+    Console.write(decimal: Clock.ticksPerSecond)
+    Console.write(" Hz\n")
 
     Console.write("Nothing left to do. Powering off.\n")
     Platform.powerOff()

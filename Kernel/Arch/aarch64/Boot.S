@@ -401,6 +401,86 @@ fault_on_stack:
     str     x1, [sp, #-16]!
     b       arch_halt
 
+// void scramble_caller_saved_registers(void): overwrite every register the
+// AAPCS64 lets a function change: x0 to x18, v0 to v7 and v16 to v31, and
+// the upper halves of v8 to v15, whose lower halves callees preserve.
+// Test kernels call it at the start of every interrupt, so a register the
+// interrupt path forgot to save is always lost, not only when the handler
+// happens to use it. --gc-sections drops it from the kernel.
+    .section .text.scramble_caller_saved_registers, "ax"
+    .global scramble_caller_saved_registers
+scramble_caller_saved_registers:
+    mov     x9, #0x5A5A
+    .irp    n, 0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    dup     v\n\().2d, x9
+    .endr
+    .irp    n, 8, 9, 10, 11, 12, 13, 14, 15
+    mov     v\n\().d[1], x9
+    .endr
+    .irp    n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+    mov     x\n, x9
+    .endr
+    ret
+
+// uint64_t registers_survive_interrupts(uint64_t iterations): fill x1 to
+// x28 and all of v0 to v31 with patterns, count x0 down from iterations,
+// then return 1 if every one still holds its pattern, or 0 if not, for
+// the Timer suite. Ticks arrive during the count, so a register the
+// interrupt path forgot to save shows up here. x29 and x30 stay as they
+// are. Only test kernels call it, and --gc-sections drops it from the
+// kernel.
+    .section .text.registers_survive_interrupts, "ax"
+    .global registers_survive_interrupts
+registers_survive_interrupts:
+    stp     x29, x30, [sp, #-160]!
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    stp     x27, x28, [sp, #80]
+    stp     d8, d9, [sp, #96]
+    stp     d10, d11, [sp, #112]
+    stp     d12, d13, [sp, #128]
+    stp     d14, d15, [sp, #144]
+    .irp    n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    mov     x9, #(0x100 + \n)
+    dup     v\n\().2d, x9
+    .endr
+    .irp    n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28
+    movz    x\n, #(0xA500 + \n), lsl #48
+    movk    x\n, #\n
+    .endr
+1:  subs    x0, x0, #1
+    b.ne    1b
+    .irp    n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28
+    movz    x0, #(0xA500 + \n), lsl #48
+    movk    x0, #\n
+    cmp     x\n, x0
+    b.ne    2f
+    .endr
+    .irp    n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    umov    x0, v\n\().d[0]
+    cmp     x0, #(0x100 + \n)
+    b.ne    2f
+    umov    x0, v\n\().d[1]
+    cmp     x0, #(0x100 + \n)
+    b.ne    2f
+    .endr
+    mov     x0, #1
+    b       3f
+2:  mov     x0, #0
+3:  ldp     d14, d15, [sp, #144]
+    ldp     d12, d13, [sp, #128]
+    ldp     d10, d11, [sp, #112]
+    ldp     d8, d9, [sp, #96]
+    ldp     x27, x28, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #160
+    ret
+
     .text
 // void arch_halt(void): mask interrupts and stop this core for good.
     .global arch_halt

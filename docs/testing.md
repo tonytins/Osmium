@@ -39,7 +39,9 @@ PASS Paging: 10 of 10 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
+PASS StoppedTimer: panicked as expected (The timer isn't ticking.)
 PASS SwiftTypes: 4 of 4 tests passed
+PASS Timer: 2 of 2 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
 PASS UnexpectedInterrupt: panicked as expected (Unexpected interrupt)
 ```
@@ -110,9 +112,16 @@ The harness, in `Kernel/Testing/Testing.swift`:
 A test kernel starts the platform just after `SUITE START`, so a panic
 while reading what the boot loader passed, such as a bad device tree, fails
 the suite as an unexpected panic. It sets up `pageAllocator` from the
-usable memory too, after mapping all RAM, as the real kernel does. A
-suite that needs memory of its own to change, such as `PageAllocator`,
-borrows pages from it and gives them back.
+usable memory too, after mapping all RAM, then turns interrupts on and
+starts the timer, as the real kernel does, so every suite runs with ticks
+arriving. A suite that needs memory of its own to change, such as
+`PageAllocator`, borrows pages from it and gives them back.
+
+In a test kernel, every interrupt starts by overwriting every register a
+function may change (`scramble_caller_saved_registers` in `Boot.S`), so a
+register the interrupt entry code forgot to save is lost on every tick,
+not only when the handler happens to use it. The `Timer` suite fills the
+registers with patterns while ticks arrive and checks them afterward.
 
 Every suite boots with the architecture's `QEMU_FLAGS`, with 128 MiB of
 RAM. A suite that needs a different machine puts QEMU options on one line

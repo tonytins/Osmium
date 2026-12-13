@@ -102,8 +102,8 @@ know how much memory it had. Linux's `Image` format gets one.
 
 **0.2.4xx, interrupts and time**
 
-- [ ] aarch64: the GIC and the generic timer.
-- [ ] x86_64: the local APIC and its timer.
+- [x] aarch64: the GIC and the generic timer.
+- [x] x86_64: the local APIC and its timer.
 - [ ] Uptime and `sleep`, with suites for both, and unexpected interrupts
   reported as panics are today.
 
@@ -164,6 +164,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | Timers tick at 100 Hz on both architectures: aarch64's generic virtual timer, and x86_64's local APIC timer, measured against the PIT at boot. A timer that never ticks panics with `The timer isn't ticking.`, which a new `StoppedTimer` suite checks, and a new `Timer` suite checks that interrupts keep every register, with test kernels overwriting the ones a function may change on every interrupt. |
 | 2026-12-13 | minor | 0.2.4xx begins, with `GitVersion.txt` at `0.2.400`: interrupt controllers and returning from an interrupt, then timer ticks at 100 Hz, then uptime and `sleep`. Interrupts are now on during boot and in every suite: aarch64 reads its GICv2 from the device tree, x86_64 masks the legacy PICs and turns on its local APIC, and an unexpected interrupt panics, which a new `UnexpectedInterrupt` suite checks. |
 | 2026-12-12 | minor | Guard pages land, completing 0.2.3xx: each `Boot.S` maps the kernel's first 4 MiB in 4 KiB pages and leaves a guard page under the stack and the exception stack unmapped, so an overflow panics with `Stack overflow.`, which a new `StackOverflow` suite checks. |
 | 2026-12-12 | minor | x86_64 gives every exception its own stack through the TSS's interrupt stack table, so a fault with a bad stack pointer is reported instead of ending in a triple fault. A new `BadStack` suite checks it on both architectures. |
