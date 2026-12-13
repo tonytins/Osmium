@@ -377,6 +377,13 @@ through: x0 to x18, x29, x30, all of v0 to v31, FPSR, FPCR, `ELR_EL1`, and
 `SPSR_EL1` on aarch64, and the nine caller-saved registers and the
 `fxsave` state on x86_64. The return is `eret` or `iretq`.
 
+The timer's handler calls `Threads.preemptIfDue()` last, after the end
+of interrupt, which may switch to another thread. The interrupted
+thread's saved registers stay on its own stack, and the handler returns
+through them when that thread runs again. The end of interrupt has to
+come first: until it does, the GIC or the local APIC holds back other
+interrupts, the next tick included.
+
 The timer's interrupt is the only one expected. Any other panics with
 `KERNEL PANIC: Unexpected interrupt` and its GIC interrupt ID or vector,
 as the `UnexpectedInterrupt` suite checks by sending the core one, except
@@ -414,7 +421,8 @@ blocks the running thread until enough ticks have passed, so other
 threads run meanwhile, or the core rests if none is ready. It can't tell
 how far into the current tick it starts, so it waits one tick more than
 the time needs, and lasts at least as long as asked and up to 10 ms
-longer, more if another thread doesn't yield once it wakes. The `Time` suite checks both, and the tick rate itself,
+longer, and a tick more for each ready thread whose turn comes first
+once it wakes. The `Time` suite checks both, and the tick rate itself,
 against the generic timer's count or the PIT, which don't depend on
 interrupts.
 
@@ -459,6 +467,25 @@ running, which `Threads.ticksRun(of:)` reports, a measure of the
 processor time each thread has had. The idle thread's count is the time
 the core rested. The `Blocking` suite checks sleeping, blocking joins,
 waking, and the counts.
+
+The timer preempts threads. Each thread that's switched to gets a time
+slice from the policy, one tick with `RoundRobin`, and the tick that ends
+it marks the thread's turn over. A tick that wakes a thread while the
+idle thread runs ends the idle thread's turn at once. The interrupt
+handler then switches to the next ready thread, or lets the thread carry
+on with a new turn if none is ready. So threads that never yield still
+share the core, and a sleeping thread runs within a tick of its time.
+
+Since any thread can be preempted, state threads share is changed in
+critical sections: the thread table, the heap in `posix_memalign` and
+`free`, and the console, where each `Console.write` call's text comes
+out whole, though a line made of several calls can mix with another
+thread's. A panic disables interrupts first, so nothing else runs while
+it's written. The `Preemption` suite checks that spinning threads share
+the core fairly, that a sleeper wakes on time beside one, that every
+register survives preemption, and that three threads allocating at once
+leave the heap intact; without the heap's critical sections, that last
+test ends in `KERNEL PANIC: Can't free this heap memory.`
 
 Which ready thread runs next, and for how long, is a policy, kept apart
 from the mechanism that switches threads, as in Haiku's scheduler modes.
@@ -535,18 +562,18 @@ pattern before yielding to one another.
   below it unnoticed. An overflow of the exception stack during a panic
   halts without a message, like any panic during a panic.
 - **No second core.** Only the first core runs.
-- **Threads only switch when they yield or block.** Nothing preempts a
-  thread, so one that never yields or blocks keeps the core, and a
-  sleeping thread whose time has come waits for it. Two threads joining
-  each other wait forever, as in Haiku, which refuses only a thread
-  joining itself. A thread that ends without being
-  joined or detached keeps its entry, so 15 such threads fill the table.
+- **Every thread gets the same turn.** There are no priorities, so a
+  thread that matters more, such as one reading input, waits its turn
+  behind busy ones, up to a tick each. Two threads joining each other
+  wait forever, as in Haiku, which refuses only a thread joining itself.
+  A thread that ends without being joined or detached keeps its entry,
+  so 15 such threads fill the table.
   A thread that calls `Threads.exit(status:)` from inside other calls
   releases nothing those calls held.
 - **One fixed tick rate.** The timer ticks 100 times a second, whether
   anything needs it or not, so nothing can wait for less than 10 ms, and
-  `sleep` may last up to 10 ms longer than asked. `sleep` rests the core
-  between ticks rather than checking a second clock, so if the timer
+  `sleep` may last up to 10 ms longer than asked. `sleep` counts ticks
+  rather than checking a second clock, so if the timer
   stopped after the boot checked it, a sleep would never end. The
   x86_64 timer is measured once at boot, against QEMU's PIT; a machine
   without one stops with a panic saying the PIT didn't finish.

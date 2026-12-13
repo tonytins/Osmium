@@ -1,29 +1,48 @@
-/// Text output on the platform's serial port. Nothing here allocates, since
-/// the kernel has no heap: write static strings and numbers piece by piece.
+/// Text output on the platform's serial port. Nothing here allocates, so
+/// it works before the heap, in a panic, and in an interrupt: write
+/// static strings and numbers piece by piece.
+///
+/// Each call writes in a critical section, so its text comes out whole
+/// even when threads are preempted. A line made of several calls can mix
+/// with another thread's.
 enum Console {
     static func write(_ byte: UInt8) {
-        // Serial terminals need a carriage return to go back to column 0.
-        if byte == UInt8(ascii: "\n") {
-            Platform.write(UInt8(ascii: "\r"))
+        withInterruptsDisabled {
+            writeUnlocked(byte)
         }
-        Platform.write(byte)
     }
 
     static func write(_ text: StaticString) {
-        text.withUTF8Buffer { bytes in
-            for byte in bytes {
-                write(byte)
+        withInterruptsDisabled {
+            text.withUTF8Buffer { bytes in
+                for byte in bytes {
+                    writeUnlocked(byte)
+                }
             }
         }
     }
 
     /// Writes `value` as `0x` and 16 hex digits, so addresses line up.
     static func write(hex value: UInt) {
-        formatHex(value) { write($0) }
+        withInterruptsDisabled {
+            formatHex(value) { writeUnlocked($0) }
+        }
     }
 
     static func write(decimal value: UInt) {
-        formatDecimal(value) { write($0) }
+        withInterruptsDisabled {
+            formatDecimal(value) { writeUnlocked($0) }
+        }
+    }
+
+    /// Writes `byte`, with a carriage return before a new line, which
+    /// serial terminals need to go back to column 0. Interrupts must be
+    /// disabled.
+    private static func writeUnlocked(_ byte: UInt8) {
+        if byte == UInt8(ascii: "\n") {
+            Platform.write(UInt8(ascii: "\r"))
+        }
+        Platform.write(byte)
     }
 }
 

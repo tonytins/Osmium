@@ -101,7 +101,8 @@ extension Platform {
 
 /// Called from Boot.S for every IRQ, on the interrupted code's stack, with
 /// IRQs masked. Returns to the interrupted code, except for an interrupt
-/// nothing expects, which panics.
+/// nothing expects, which panics. A tick may switch to another thread
+/// first, and this returns when the interrupted thread runs again.
 @_cdecl("arch_interrupt")
 func handleInterrupt() {
     #if KERNEL_TESTS
@@ -119,6 +120,10 @@ func handleInterrupt() {
     if id == GenericTimer.interruptID {
         GenericTimer.handleTick()
         GIC.endInterrupt(acknowledged)
+        // Last, after the EOI, since switching threads here may not come
+        // back until the thread runs again, and until then the GIC would
+        // hold back every interrupt of this one's priority or lower.
+        Threads.preemptIfDue()
         return
     }
     panic("Unexpected interrupt") {

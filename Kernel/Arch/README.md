@@ -55,7 +55,8 @@ choosing the folder is the choice of architecture.
   trap should say so, since it's the most common cause.
 - `Interrupts.swift`: `arch_interrupt`, exported with `@_cdecl`, which
   returns for a spurious interrupt, calls `Clock.tick()` for the timer's,
-  and panics with `Unexpected interrupt` for any other, and the interrupt
+  then, after its end of interrupt, `Threads.preemptIfDue()`, which may
+  switch threads, and panics with `Unexpected interrupt` for any other, and the interrupt
   controller's setup, in an extension of `Platform`. In test kernels it
   calls `scramble_caller_saved_registers` first.
 - `Timer.swift`: the timer, and its members of `Platform`.

@@ -113,11 +113,11 @@ struct ThreadName {
 /// slot `n - 1` of `StackPool`. Osmium runs on one core, so one thread at
 /// most is running.
 ///
-/// Switching is cooperative for now: a thread runs until it calls
-/// `yield()`, blocks in `join(_:)` or `Clock.sleep`, calls `exit(status:)`,
-/// or its closure returns. Which
-/// ready thread runs next is up to `Policy`. Entry 1 is the idle thread,
-/// which runs only when no other thread is ready, and rests the core.
+/// A thread runs until it calls `yield()`, blocks in `join(_:)` or
+/// `Clock.sleep`, ends, or its time slice runs out and the timer preempts
+/// it. Which ready thread runs next, and for how long, is up to `Policy`.
+/// Entry 1 is the idle thread, which runs only when no other thread is
+/// ready, and rests the core.
 ///
 /// A thread that ends keeps its entry, with how it ended, until another
 /// thread joins it. A detached thread gives its entry back as it ends.
@@ -145,6 +145,9 @@ enum Threads {
         var name = ThreadName()
         /// How many timer ticks arrived while it was running.
         var ticks: UInt = 0
+        /// How many more ticks it may run before another ready thread
+        /// gets a turn, from `Policy.timeSlice(for:)`.
+        var ticksLeft: UInt = 0
         /// How it ended, once `state` is `.finished`.
         var end = ThreadEnd.returned(status: 0)
     }
@@ -164,6 +167,10 @@ enum Threads {
     /// The entry of the thread running now.
     nonisolated(unsafe) private static var currentEntry = 0
 
+    /// Whether the tick that's being handled should end the running
+    /// thread's turn, which `preemptIfDue()` does.
+    nonisolated(unsafe) private static var turnIsOver = false
+
     /// Records the boot thread, running, and starts the idle thread.
     /// `kmain` calls it once, before any other thread exists.
     static func setUp() {
@@ -181,34 +188,44 @@ enum Threads {
 
     /// The thread running now.
     static var current: ThreadID {
-        ThreadID(entry: currentEntry, generation: records[currentEntry].generation)
+        withInterruptsDisabled {
+            ThreadID(entry: currentEntry, generation: records[currentEntry].generation)
+        }
     }
 
     /// How many threads the table holds, the boot thread, the idle
     /// thread, and finished threads not yet joined included.
     static var count: Int {
-        var count = 0
-        for index in 0..<capacity where records[index].state != .free {
-            count += 1
+        withInterruptsDisabled {
+            var count = 0
+            for index in 0..<capacity where records[index].state != .free {
+                count += 1
+            }
+            return count
         }
-        return count
     }
 
     /// What `thread` is doing, or nil if it's gone.
     static func state(of thread: ThreadID) -> ThreadState? {
-        entry(of: thread).map { records[$0].state }
+        withInterruptsDisabled {
+            entry(of: thread).map { records[$0].state }
+        }
     }
 
     /// `thread`'s name, or nil if it's gone.
     static func name(of thread: ThreadID) -> ThreadName? {
-        entry(of: thread).map { records[$0].name }
+        withInterruptsDisabled {
+            entry(of: thread).map { records[$0].name }
+        }
     }
 
     /// How many timer ticks arrived while `thread` was running, a measure
     /// of the processor time it has had, or nil if it's gone. The idle
     /// thread's count is the time the core rested.
     static func ticksRun(of thread: ThreadID) -> UInt? {
-        entry(of: thread).map { records[$0].ticks }
+        withInterruptsDisabled {
+            entry(of: thread).map { records[$0].ticks }
+        }
     }
 
     /// The pool slot holding `thread`'s stack, or nil for the boot thread.
@@ -256,16 +273,39 @@ enum Threads {
         }
     }
 
-    /// Counts a tick against the running thread, and wakes every thread
-    /// whose sleep ends at or before `now`. `Clock.tick()` calls it in the
-    /// timer's interrupt.
+    /// Counts a tick against the running thread, wakes every thread whose
+    /// sleep ends at or before `now`, and decides whether the running
+    /// thread's turn is over: its time slice has run out, or it's the idle
+    /// thread and another is ready. `Clock.tick()` calls it in the timer's
+    /// interrupt, and the handler calls `preemptIfDue()` once it's done.
     static func tick(now: UInt) {
         records[currentEntry].ticks &+= 1
+        var anyReady = false
         for index in 0..<capacity {
             if case .blocked(.time(let end)) = records[index].state, end <= now {
                 records[index].state = .ready
             }
+            anyReady = anyReady || records[index].state == .ready
         }
+        if currentEntry == idle.entry {
+            turnIsOver = anyReady
+        } else if records[currentEntry].ticksLeft > 1 {
+            records[currentEntry].ticksLeft -= 1
+        } else {
+            turnIsOver = true
+        }
+    }
+
+    /// Switches to the next ready thread if the tick just handled ended
+    /// the running thread's turn, and returns when this thread runs
+    /// again. Each architecture's interrupt handler calls it last, after
+    /// acknowledging the timer's interrupt, with interrupts masked.
+    static func preemptIfDue() {
+        guard turnIsOver else {
+            return
+        }
+        turnIsOver = false
+        switchToNextReady()
     }
 
     /// Waits for `thread` to end, gives its entry back, and returns how it
@@ -417,8 +457,11 @@ enum Threads {
         }
         let canCarryOn = records[previous].state == .running
         guard let next = picked ?? (canCarryOn || previous == idleEntry ? nil : idleEntry) else {
+            // It carries on, with a new turn.
+            records[previous].ticksLeft = Policy.timeSlice(for: ThreadID(entry: previous, generation: records[previous].generation))
             return
         }
+        records[next].ticksLeft = Policy.timeSlice(for: ThreadID(entry: next, generation: records[next].generation))
         if records[previous].state == .running {
             records[previous].state = .ready
         }

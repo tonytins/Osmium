@@ -1,5 +1,6 @@
-/// Set by the first panic. Osmium runs on one core with interrupts masked,
-/// so nothing else can touch it while a panic is in progress.
+/// Set by the first panic. Osmium runs on one core, and a panic disables
+/// interrupts first, so nothing else can touch it while a panic is in
+/// progress.
 nonisolated(unsafe) private var isPanicking = false
 
 /// Stops the kernel with a message. Use it when carrying on would mean
@@ -14,6 +15,9 @@ nonisolated(unsafe) private var isPanicking = false
 /// In a test kernel, a panic stops QEMU with status 1 instead of halting,
 /// so the test runner doesn't wait for its timeout.
 func panic(_ message: StaticString, details: () -> Void = {}) -> Never {
+    // No interrupt, and so no other thread, runs while the panic is
+    // written. Nothing turns them back on.
+    _ = arch_disable_interrupts()
     if isPanicking {
         Platform.halt()
     }

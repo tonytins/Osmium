@@ -37,8 +37,8 @@ enum Clock {
     /// threads run meanwhile, or the core rests if none is ready. It can't
     /// know how far through the current tick it starts, so it waits one
     /// more tick than the time needs, which makes it last up to one tick
-    /// longer than asked, and longer still if, once it wakes, another
-    /// thread doesn't yield. A sleep longer than the tick count can hold
+    /// longer than asked, and a tick more for each ready thread whose turn
+    /// comes first once it wakes. A sleep longer than the tick count can hold
     /// waits until the count runs out, which at 100 Hz is billions of
     /// years away.
     static func sleep(milliseconds: UInt) {

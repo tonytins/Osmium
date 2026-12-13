@@ -211,8 +211,9 @@ enum HeapFreeError: Error, Equatable {
     }
 }
 
-/// The kernel's heap. Osmium runs on one core with interrupts masked, so
-/// nothing else can touch it at the same time.
+/// The kernel's heap. `posix_memalign` and `free` use it in a critical
+/// section, since a thread may be preempted, and another thread use the
+/// heap, at any time. Interrupt handlers never allocate.
 nonisolated(unsafe) var heap = Heap()
 
 /// POSIX's posix_memalign, which Embedded Swift calls for every
@@ -230,7 +231,10 @@ func posixMemalign(_ result: UnsafeMutablePointer<UnsafeMutableRawPointer?>?, _ 
     else {
         return 22
     }
-    guard let pointer = heap.allocate(size: Int(size), alignment: Int(alignment), from: &pageAllocator) else {
+    let allocated = withInterruptsDisabled {
+        heap.allocate(size: Int(size), alignment: Int(alignment), from: &pageAllocator)
+    }
+    guard let pointer = allocated else {
         panic("Out of memory.") {
             Console.write("  asked for ")
             Console.write(decimal: size)
@@ -252,7 +256,10 @@ func heapFree(_ pointer: UnsafeMutableRawPointer?) {
     guard let pointer else {
         return
     }
-    if let error = heap.release(pointer, to: &pageAllocator) {
+    let failure = withInterruptsDisabled {
+        heap.release(pointer, to: &pageAllocator)
+    }
+    if let error = failure {
         panic("Can't free this heap memory.") {
             Console.write("  ")
             Console.write(error.message)

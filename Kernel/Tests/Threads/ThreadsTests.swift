@@ -1,9 +1,15 @@
 /// Threads: the table and the stack pool it hands out, switching between
 /// threads, and how threads end and give their entries back.
+///
+/// These tests check the switches threads ask for, so the suite stops the
+/// timer first, and nothing preempts them: what each test expects to
+/// happen between two switches always does. The `Preemption` suite checks
+/// threads with the timer running.
 enum Suite {
     static let name: StaticString = "Threads"
 
     static func run(_ run: inout TestRun) {
+        Platform.stopTimer()
         run.test("the pool has a stack for every thread but the boot thread") { context in
             context.expect(StackPool.count == Threads.capacity - 1, "the pool's count matches the table")
             context.expect(Threads.capacity == Int(THREAD_TABLE_CAPACITY), "the table matches Bridge.h")
@@ -44,14 +50,13 @@ enum Suite {
         }
 
         run.test("yielding with nothing else ready doesn't run the idle thread") { context in
-            let ticks = Clock.ticks
+            // The idle thread waits for an interrupt each time it runs,
+            // and with the timer stopped none comes, so a yield that ran
+            // it would never return, and the suite would time out.
             for _ in 0..<1000 {
                 Threads.yield()
             }
             context.expect(Threads.current == Threads.boot, "the boot thread carries on")
-            // The idle thread waits for an interrupt each time it runs, so
-            // 1000 turns of it would take at least 1000 ticks.
-            context.expect(Clock.ticks - ticks < 100, "no tick was spent waiting")
         }
 
         run.test("a started thread runs when the boot thread yields") { context in

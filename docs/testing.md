@@ -38,6 +38,7 @@ PASS NoThreadLeft: panicked as expected (No thread is left to run.)
 PASS OutOfMemory: panicked as expected (Out of memory.)
 PASS PageAllocator: 10 of 10 tests passed
 PASS Paging: 10 of 10 tests passed
+PASS Preemption: 5 of 5 tests passed
 PASS Runtime: 5 of 5 tests passed
 PASS SchedulingPolicy: 7 of 7 tests passed
 PASS StackOverflow: panicked as expected (Stack overflow.)
@@ -123,6 +124,14 @@ usable memory too, after mapping all RAM, then turns interrupts on and
 starts the timer, as the real kernel does, so every suite runs with ticks
 arriving. A suite that needs memory of its own to change, such as
 `PageAllocator`, borrows pages from it and gives them back.
+
+Since the timer preempts threads, a test that starts threads must treat
+what they share as shared: change a variable two threads use inside
+`withInterruptsDisabled`, read one a thread spins on through an `Atomic`,
+and wait for a state, by yielding or joining, rather than expect it after
+a single yield. A suite that checks only the switches threads ask for
+can call `Platform.stopTimer()` first, as `Threads` does, so nothing
+preempts it, but then it can't sleep.
 
 In a test kernel, every interrupt starts by overwriting every register a
 function may change (`scramble_caller_saved_registers` in `Boot.S`), so a

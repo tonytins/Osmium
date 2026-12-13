@@ -76,7 +76,8 @@ extension Platform {
 
 /// Called from Boot.S for every interrupt, on the interrupted code's stack,
 /// with interrupts masked. Returns to the interrupted code, except for an
-/// interrupt nothing expects, which panics.
+/// interrupt nothing expects, which panics. A tick may switch to another
+/// thread first, and this returns when the interrupted thread runs again.
 @_cdecl("arch_interrupt")
 func handleInterrupt(vector: UInt) {
     #if KERNEL_TESTS
@@ -92,6 +93,10 @@ func handleInterrupt(vector: UInt) {
     if vector == APICTimer.vector {
         Clock.tick()
         Platform.endInterrupt()
+        // Last, after the EOI, since switching threads here may not come
+        // back until the thread runs again, and until then the local APIC
+        // would hold back every interrupt below this one's priority.
+        Threads.preemptIfDue()
         return
     }
     panic("Unexpected interrupt") {

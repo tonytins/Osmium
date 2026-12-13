@@ -1,5 +1,8 @@
 /// Threads that block, in `Clock.sleep` and `Threads.join(_:)`, let other
-/// threads run, or the core rest, until what they wait for happens.
+/// threads run, or the core rest, until what they wait for happens. The
+/// timer runs, so threads can be preempted: they change shared variables
+/// only in critical sections, and the tests wait for a state rather than
+/// expect it after one switch.
 enum Suite {
     static let name: StaticString = "Blocking"
 
@@ -20,7 +23,7 @@ enum Suite {
             for milliseconds in [60, 20, 40] {
                 guard let thread = try? Threads.start(name: "sleeper", {
                     Clock.sleep(milliseconds: UInt(milliseconds))
-                    woke.append(milliseconds)
+                    withInterruptsDisabled { woke.append(milliseconds) }
                     return 0
                 }) else {
                     context.expect(false, "every sleeper starts")
@@ -85,12 +88,15 @@ enum Suite {
             for _ in 0..<2 {
                 guard let joiner = try? Threads.start(name: "joiner", {
                     do throws(ThreadError) {
-                        if case .returned(let status) = try Threads.join(target) {
-                            statuses.append(status)
+                        let end = try Threads.join(target)
+                        withInterruptsDisabled {
+                            if case .returned(let status) = end {
+                                statuses.append(status)
+                            }
+                            results.append(nil)
                         }
-                        results.append(nil)
                     } catch {
-                        results.append(error)
+                        withInterruptsDisabled { results.append(error) }
                     }
                     return 0
                 }) else {
@@ -127,8 +133,9 @@ enum Suite {
                 context.expect(false, "the joiner starts")
                 return
             }
-            Threads.yield()
-            context.expect(Threads.state(of: joiner) == .blocked(.ending(target)), "the joiner is blocked on it")
+            while Threads.state(of: joiner) != .blocked(.ending(target)) {
+                Threads.yield()
+            }
             context.expect((try? Threads.detach(target)) != nil, "it detaches")
             _ = try? Threads.join(joiner)
             context.expect(result == .notJoinable, "the joiner is told it can't join")
