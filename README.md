@@ -18,8 +18,8 @@ results, and CI runs them on every push and pull request.
 The kernel maps all its RAM and has a heap, so it can use classes, `Array`,
 and `String`. Interrupts are on, a timer ticks 100 times a second for its
 uptime and `sleep`, what arrives on the serial port is kept for a
-thread to read, and an unexpected interrupt panics, but there's no
-second core yet. See
+thread to read, and an unexpected interrupt panics. The kernel finds
+every core, but only the first runs yet. See
 [Current limits](docs/architecture.md#current-limits), and the
 [roadmap](docs/ROADMAP.md) for what's next.
 
@@ -39,6 +39,7 @@ swift test                 # host tool tests
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on aarch64 (QEMU virt)
+Cores 4, booted on hardware ID 0; only that one runs for now
 Kernel image 0x0000000040080000 to 0x00000000400a6000 (152 KiB)
 Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
 Reserved 0x0000000044000000 to 0x0000000044100000 (1 MiB): device tree
@@ -58,6 +59,7 @@ Powering off.
 `make test` runs each suite in `Kernel/Tests` as its own kernel:
 
 ```
+PASS ACPI: 8 of 8 tests passed
 PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
 PASS BadHeapFree: panicked as expected (Can't free this heap memory.)
 PASS BadInterruptRoute: panicked as expected (Can't route a device's interrupt.)
@@ -65,10 +67,11 @@ PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStack: panicked as expected (Data abort)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS Blocking: 7 of 7 tests passed
-PASS BoundedQueue: 8 of 8 tests passed
 PASS BootMemory: 9 of 9 tests passed
+PASS BoundedQueue: 8 of 8 tests passed
 PASS ConsoleInput: 4 of 4 tests passed
-PASS DeviceTree: 33 of 33 tests passed
+PASS Cores: 6 of 6 tests passed
+PASS DeviceTree: 37 of 37 tests passed
 PASS Ending: 9 of 9 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
@@ -90,6 +93,11 @@ PASS ShellEditing: 3 of 3 tests passed
 PASS ShellFault: panicked as expected (Data abort)
 PASS ShellPanic: panicked as expected (Panic requested from the shell.)
 PASS ShellPowerOff: powered off as expected
+PASS SpinLock: 5 of 5 tests passed
+PASS SpinLockHeldTooLong: panicked as expected (A spin lock was held too long.)
+PASS SpinLockInterruptsOn: panicked as expected (A spin lock was taken with interrupts on.)
+PASS SpinLockNotHeld: panicked as expected (A core released a spin lock it doesn't hold.)
+PASS SpinLockTakenTwice: panicked as expected (A core took a spin lock it already holds.)
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)

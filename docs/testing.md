@@ -22,6 +22,7 @@ swift test                 # the host tools' tests
 every suite even after one fails. It fails if any suite did.
 
 ```
+PASS ACPI: 8 of 8 tests passed
 PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
 PASS BadHeapFree: panicked as expected (Can't free this heap memory.)
 PASS BadInterruptRoute: panicked as expected (Can't route a device's interrupt.)
@@ -29,10 +30,11 @@ PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStack: panicked as expected (Data abort)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS Blocking: 7 of 7 tests passed
-PASS BoundedQueue: 8 of 8 tests passed
 PASS BootMemory: 9 of 9 tests passed
+PASS BoundedQueue: 8 of 8 tests passed
 PASS ConsoleInput: 4 of 4 tests passed
-PASS DeviceTree: 33 of 33 tests passed
+PASS Cores: 6 of 6 tests passed
+PASS DeviceTree: 37 of 37 tests passed
 PASS Ending: 9 of 9 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
@@ -54,6 +56,11 @@ PASS ShellEditing: 3 of 3 tests passed
 PASS ShellFault: panicked as expected (Data abort)
 PASS ShellPanic: panicked as expected (Panic requested from the shell.)
 PASS ShellPowerOff: powered off as expected
+PASS SpinLock: 5 of 5 tests passed
+PASS SpinLockHeldTooLong: panicked as expected (A spin lock was held too long.)
+PASS SpinLockInterruptsOn: panicked as expected (A spin lock was taken with interrupts on.)
+PASS SpinLockNotHeld: panicked as expected (A core released a spin lock it doesn't hold.)
+PASS SpinLockTakenTwice: panicked as expected (A core took a spin lock it already holds.)
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)
@@ -146,7 +153,8 @@ arriving. A suite that needs memory of its own to change, such as
 
 Since the timer preempts threads, a test that starts threads must treat
 what they share as shared: change a variable two threads use inside
-`withInterruptsDisabled`, read one a thread spins on through an `Atomic`,
+`withInterruptsDisabled`, which is enough while only the first core runs
+threads, read one a thread spins on through an `Atomic`,
 and wait for a state, by yielding or joining, rather than expect it after
 a single yield. A suite that checks only the switches threads ask for
 can call `Platform.stopTimer()` first, as `Threads` does, so nothing
@@ -187,6 +195,7 @@ in its own section, so the linker drops what a suite doesn't use.
 | `fixture_virt_dtb_address()`, `fixture_virt_dtb_size()` | QEMU's device tree for `-M virt -cpu cortex-a72 -m 128M`, from `Fixtures/virt.dtb` |
 | `fixture_reserved_dtb_address()`, `fixture_reserved_dtb_size()` | A small device tree with a `/memreserve/` entry and `/reserved-memory` children, compiled from `Fixtures/reserved.dts` |
 | `fixture_interrupts_dtb_address()`, `fixture_interrupts_dtb_size()` | A small device tree with UARTs whose interrupts differ, compiled from `Fixtures/interrupts.dts` |
+| `fixture_cores_dtb_address()`, `fixture_cores_dtb_size()` | A small device tree whose `/cpus` lists nine usable cores and one disabled, compiled from `Fixtures/cores.dts` |
 | `fixture_pvh_start_info_address()`, `fixture_pvh_start_info_size()` | QEMU's PVH `start_info` and its nine-entry memory map for `-M q35 -m 128M`, written out in `Fixtures.S` |
 | `fixture_scratch_address()`, `fixture_scratch_size()` | 16 KiB of zeroed memory, for a copy of a fixture a test changes |
 
@@ -204,7 +213,7 @@ dtc -I dtb -O dtb virt.dtb -o Kernel/Testing/Fixtures/virt.dtb
 8 KiB. The `start_info` fixture was read with lldb, stopped at `kmain` in
 `make debug ARCH=x86_64`: `start_info` is at the address in `rdi`, and
 its memory map at `memmap_paddr`, 40 bytes in. After changing
-`reserved.dts` or `interrupts.dts`, compile it again with `dtc`, as for
+`reserved.dts`, `interrupts.dts`, or `cores.dts`, compile it again with `dtc`, as for
 `reserved.dts`:
 `dtc -I dts -O dtb Kernel/Testing/Fixtures/reserved.dts -o Kernel/Testing/Fixtures/reserved.dtb`.
 
@@ -279,7 +288,7 @@ single kernel, or other QEMU options:
 ```sh
 swift build --product osmium-test
 $(swift build --show-bin-path)/osmium-test --timeout 30 -- \
-    qemu-system-aarch64 -M virt -cpu cortex-a72 -m 128M \
+    qemu-system-aarch64 -M virt -cpu cortex-a72 -m 128M -smp 4 \
     -semihosting-config enable=on,target=native \
     -display none -serial stdio -no-reboot \
     -kernel build/aarch64/tests/Formatting.elf

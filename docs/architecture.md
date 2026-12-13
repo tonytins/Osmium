@@ -8,13 +8,13 @@ it doesn't do yet. For setup and commands, see
 
 | Path | Holds |
 | --- | --- |
-| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, the readers for the device tree and PVH's `start_info`, the page allocator, the heap, the tick count, threads, and the bounded queue |
+| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, the readers for the device tree, PVH's `start_info`, and ACPI's MADT, the cores, spin locks, the page allocator, the heap, the tick count, threads, and the bounded queue |
 | `Kernel/Arch/<arch>/` | One architecture: `Boot.S`, `linker.ld`, `arch.mk`, `Platform.swift`, `Exceptions.swift` |
 | `Kernel/Shell/` | The shell: the `Terminal` protocol, the shell itself, and its commands |
 | `Kernel/Main/` | `kmain` for the real kernel, which ends by starting the shell |
 | `Kernel/Testing/` | The test harness, with `kmain` for test kernels, and fixtures such as QEMU's device tree |
 | `Kernel/Tests/<Suite>/` | One test suite each |
-| `Kernel/Runtime/` | `memset`, `memcpy`, `memmove`, `memcmp`, `arc4random_buf`, and `ceil`, which compiled code calls, and `thread_stack_pointers`, which the thread switch needs at a fixed address |
+| `Kernel/Runtime/` | `memset`, `memcpy`, `memmove`, `memcmp`, `arc4random_buf`, and `ceil`, which compiled code calls, and storage assembly needs at a fixed address: `thread_stack_pointers`, for the thread switch, and `core_numbers`, for x86_64's GS base |
 | `Kernel/Bridge.h` | Everything C and assembly give to Swift |
 | `Sources/`, `Tests/` | `osmium-test` and its tests, built with SwiftPM |
 
@@ -72,8 +72,9 @@ at `0x40000000` puts the device tree's address in `x0`, zeroes `x1` to
    use 4 KiB pages (`ID_AA64MMFR0_EL1.TGran4`).
 4. FP and SIMD are allowed at EL1 (`CPACR_EL1.FPEN`), since both compilers
    use SIMD registers for copies.
-5. The stack pointer is set, `VBAR_EL1` points at the exception vectors,
-   and `.bss` is zeroed.
+5. The stack pointer is set, `TPIDR_EL1`, which holds the core's number
+   (see [Cores](#cores)), is set to 0, `VBAR_EL1` points at the exception
+   vectors, and `.bss` is zeroed.
 6. The MMU and caches go on, before any Swift or C runs: compiled code may
    make unaligned accesses, which fault with the MMU off, when all memory
    is Device memory. The boot map is in `.bss`, with 39-bit addresses and
@@ -93,7 +94,7 @@ at `0x40000000` puts the device tree's address in `x0`, zeroes `x1` to
 7. `kmain` runs with the device tree's address. It prints the banner, then
    `Platform.start(bootArgument:)` panics unless the CPU is at EL1, which
    it isn't if QEMU emulates EL2 (`virtualization=on`), and reads the
-   device tree. The tree must be inside the RAM the boot map covers, and
+   device tree, the cores included. The tree must be inside the RAM the boot map covers, and
    the console's UART and the GIC inside its device memory, or the boot
    stops with `Can't read the device tree.` and the reason.
 
@@ -121,6 +122,11 @@ reading it. From the tree it takes:
   `arm,cortex-a15-gic` (a GICv2), and have two register ranges: the
   distributor at `0x08000000` and the CPU interface at `0x08010000` on
   `virt`. Its `#interrupt-cells` must be 3.
+- **The cores**: each child of `/cpus` whose `device_type` is `cpu` and
+  whose `status`, if it has one, is `okay`, by the MPIDR affinity in its
+  `reg`, which `/cpus`'s `#address-cells` (1 or 2) sizes. The core the
+  kernel booted on (`MPIDR_EL1`'s affinity fields) must be among them,
+  and none may be listed twice.
 
 Anything it can't read, or can't read safely, such as an alias in
 `stdout-path` or a newer incompatible format, stops the kernel with
@@ -146,13 +152,16 @@ paging off and no stack. SeaBIOS runs first; with `-display none`, as
    the thread stacks included, can be left out.
 3. `CR4` turns on PAE and SSE, `CR3` gets the page tables, `EFER.LME`
    allows long mode, and `CR0.PG` turns on paging, which enters it.
-4. A 64-bit GDT is loaded, and a far jump starts 64-bit code.
+4. A 64-bit GDT is loaded, and a far jump starts 64-bit code, which points
+   the GS base at entry 0 of `core_numbers`, so the core's number reads
+   as 0 (see [Cores](#cores)).
 5. The TSS's interrupt stack table entry 1 is set to the exception stack,
    `ltr` loads the TSS, and the IDT's 32 exception entries are filled in,
    each using that entry. Entries 32 to 255, the interrupts, run on the
    interrupted code's stack. Then `kmain` runs with
    `start_info`'s address. After the banner,
-   `Platform.start(bootArgument:)` reads the memory map from it.
+   `Platform.start(bootArgument:)` reads the memory map from it, then
+   the cores from ACPI's MADT.
 
 QEMU's PVH loader writes `start_info` (version 1) and its memory map in low
 memory, at `0x1580` and `0x15c8` with QEMU 11.1. The reader in
@@ -177,6 +186,21 @@ Usable 0x0000000000131000 to 0x0000000007fdf000 (129720 KiB)
 With more than about 2 GiB, `q35` puts the rest above 4 GiB, as a third
 range. Anything the reader can't read stops the kernel with
 `KERNEL PANIC: Can't read PVH's start_info.` and a line saying why.
+
+The cores come from ACPI's tables, through the reader in
+`Kernel/Core/ACPI.swift`. QEMU leaves `start_info`'s `rsdp_paddr` at 0,
+so the platform looks for the RSDP where section 5.2.5.1 of the ACPI
+Specification says to: on 16-byte boundaries in the first 1 KiB of the
+EBDA, whose segment is at `0x40E`, then in `0xE0000` to `0xFFFFF`, where
+SeaBIOS puts it. From there it follows the XSDT, or the RSDT if the RSDP
+is ACPI 1.0's or gives no XSDT, to the MADT, checking each table's
+checksum and length first, and mapping a table in 2 MiB pages if it's
+past the boot map. Each enabled Processor Local APIC and Local x2APIC
+structure is a core, by its APIC ID. The core the kernel booted on (CPUID
+leaf 1's initial APIC ID) must be among them, and none may be listed
+twice. Anything it can't read stops the kernel with
+`KERNEL PANIC: Can't read the cores from ACPI's tables.` and a line
+saying why.
 
 Output goes to COM1 (port `0x3F8`). Power-off writes ACPI sleep state S5 to
 the PM1a control register at port `0x604`. That address and value are what
@@ -320,6 +344,68 @@ their hashing from `arc4random_buf`, which `Kernel/Runtime/Runtime.c`
 provides with a fixed sequence, so a `Dictionary`'s order is the same on
 every run. Neither allocator is safe to call from two cores or from an
 interrupt handler, so interrupt handlers never allocate.
+
+## Cores
+
+`Cores`, in `Kernel/Core/Cores.swift`, records the cores
+`Platform.start` finds: the device tree's `/cpus` on aarch64, and ACPI's
+MADT on x86_64, by their hardware IDs, MPIDR affinity and APIC ID. `make
+run` and the suites boot QEMU with `-smp 4`, so there are four. Only the
+first core runs; the others are found and counted, but not started. The
+kernel runs on at most 8 (`Cores.capacity`, and `CORE_CAPACITY` in
+`Bridge.h`): a machine with more keeps the first 8 it lists, counting the
+rest, and the boot prints both.
+
+Each core has a number: 0 for the core the kernel booted on, then the
+rest in the order the firmware lists them. A core reads its own number
+from a register only the kernel uses, so it costs one instruction and
+needs no lock: `TPIDR_EL1` on aarch64, and on x86_64 the GS base, which
+points at the core's entry in `core_numbers`, in
+`Kernel/Runtime/Cores.c`, so `%gs:0` is its number. Each `Boot.S` sets
+the first core's before any Swift runs, since spin locks use it.
+
+```
+Cores 4, booted on hardware ID 0; only that one runs for now
+```
+
+## Locks
+
+State shared between threads and interrupt handlers, and, once more
+cores run, between cores, is guarded by a `SpinLock`, in
+`Kernel/Core/SpinLock.swift`. A core that finds one held spins until it's
+free. It holds it with interrupts disabled, as in xv6 and Haiku, so an
+interrupt handler on the same core never waits for a lock the code it
+interrupted holds: `withLock(_:)` disables them and puts them back after,
+and `acquire()` checks they already are.
+
+The lock belongs to the core, not the thread. The thread table's lock is
+held across a switch: the thread switching away takes it, and the thread
+switched to releases it, so no thread is seen half switched. A thread that
+hasn't run before releases it first thing, in `thread_entry`.
+
+| Lock | Guards | Order |
+| --- | --- | --- |
+| A `BoundedQueue`'s own | Its items | Before the thread table's |
+| The thread table's, in `Threads` | Every thread's entry, and the switch | After a queue's, before `memoryLock` |
+| `memoryLock` | The heap and the page allocator | Last: nothing is taken while it's held |
+| The console's output lock | Writing one call's text | Nothing is taken while it's held |
+
+A thread that blocks waiting for a queue's item uses
+`Threads.block(_:releasing:)`, xv6's `sleep(chan, lk)`: it takes the
+table's lock, then lets go of the queue's, so an item added in between
+still finds it waiting, and takes the queue's back when it wakes.
+
+As in Haiku, misuse stops the kernel rather than deadlocking quietly:
+
+| Panic | Cause | Suite |
+| --- | --- | --- |
+| `A spin lock was taken with interrupts on.` | `acquire()` with interrupts enabled | `SpinLockInterruptsOn` |
+| `A core took a spin lock it already holds.` | Taking a lock again on the same core | `SpinLockTakenTwice` |
+| `A core released a spin lock it doesn't hold.` | Releasing a lock that's free or another core's | `SpinLockNotHeld` |
+| `A spin lock was held too long.` | Spinning 100 million times, Haiku's `SPINLOCK_DEADLOCK_COUNT`: about 2 seconds under QEMU on aarch64 and 20 on x86_64 | `SpinLockHeldTooLong` |
+
+During a panic, the console writes without its lock, which whatever
+panicked may hold.
 
 ## Exceptions and panics
 
@@ -545,12 +631,12 @@ handler then switches to the next ready thread, or lets the thread carry
 on with a new turn if none is ready. So threads that never yield still
 share the core, and a sleeping thread runs within a tick of its time.
 
-Since any thread can be preempted, state threads share is changed in
-critical sections: the thread table, the heap in `posix_memalign` and
-`free`, and the console, where each `Console.write` call's text comes
-out whole, though a line made of several calls can mix with another
-thread's. A panic disables interrupts first, so nothing else runs while
-it's written. The `Preemption` suite checks that spinning threads share
+Since any thread can be preempted, state threads share is changed
+holding a spin lock (see [Locks](#locks)): the thread table, the heap in
+`posix_memalign` and `free`, each bounded queue, and the console, where
+each `Console.write` call's text comes out whole, though a line made of
+several calls can mix with another thread's. A panic disables interrupts
+first, so nothing else runs while it's written. The `Preemption` suite checks that spinning threads share
 the core fairly, that a sleeper wakes on time beside one, that every
 register survives preemption, and that three threads allocating at once
 leave the heap intact; without the heap's critical sections, that last
@@ -563,10 +649,10 @@ protocol, and `Threads.Policy` picks the one built in, `RoundRobin`:
 every ready thread in turn, in order round the table, one tick each. The
 idle thread is never offered to the policy.
 
-Code that mustn't be interrupted runs inside `withInterruptsDisabled`,
-in `Kernel/Core/CriticalSection.swift`, which puts interrupts back as it
-found them, so calls can nest. On one core, that's all the mutual
-exclusion the kernel needs.
+Code that mustn't be interrupted on its own core runs inside
+`withInterruptsDisabled`, in `Kernel/Core/CriticalSection.swift`, which
+puts interrupts back as it found them, so calls can nest. Other cores
+carry on, so state they could share is guarded by a spin lock instead.
 
 `Threads.start(name:_:)` takes a name and a closure that returns a
 status, prepares the thread's stack, marks it ready, and returns a
@@ -702,7 +788,8 @@ the last expects QEMU to exit with `SUITE EXPECT POWER OFF`.
   frame is larger than 4 KiB can step over the guard page and write
   below it unnoticed. An overflow of the exception stack during a panic
   halts without a message, like any panic during a panic.
-- **No second core.** Only the first core runs.
+- **Only the first core runs.** The others are found and counted at
+  boot, but not started, and the kernel runs on at most 8.
 - **Every thread gets the same turn.** There are no priorities, so a
   thread that matters more, such as one reading input, waits its turn
   behind busy ones, up to a tick each. Two threads joining each other
@@ -725,7 +812,7 @@ the last expects QEMU to exit with `SUITE EXPECT POWER OFF`.
 - **QEMU only.** The power-off methods, x86_64's COM1, the I/O APIC's
   address and COM1's line on it, which ACPI's MADT would give, and the
   load addresses are QEMU's `virt` and `q35` machines. Nothing has run on real
-  hardware, and there's no ACPI parsing.
+  hardware. ACPI's tables are read only for the MADT's cores.
 - **No allocation before the page allocator, during a panic, or in an
   interrupt.** Code that runs before `kmain` sets up `pageAllocator`, the
   panic and exception paths, and interrupt handlers use structs,

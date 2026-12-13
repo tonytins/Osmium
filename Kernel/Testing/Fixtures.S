@@ -32,6 +32,16 @@ fixture_interrupts_dtb:
     .global fixture_interrupts_dtb_end
 fixture_interrupts_dtb_end:
 
+// A device tree whose /cpus lists nine usable cores and one disabled,
+// compiled by dtc from Fixtures/cores.dts.
+    .section .rodata.fixture_cores_dtb, "a"
+    .balign 8
+    .global fixture_cores_dtb
+fixture_cores_dtb:
+    .incbin "Kernel/Testing/Fixtures/cores.dtb"
+    .global fixture_cores_dtb_end
+fixture_cores_dtb_end:
+
 // QEMU's PVH start_info and memory map for `-M q35 -m 128M`, read with
 // lldb at kmain from QEMU 11.1, where start_info was at 0x1580 and its nine
 // entries at 0x15c8. Every field is as QEMU wrote it, except memmap_paddr,

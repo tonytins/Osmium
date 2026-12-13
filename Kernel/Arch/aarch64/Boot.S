@@ -89,6 +89,10 @@ primary_entry:
     ldr     x0, =__stack_top
     mov     sp, x0
 
+    // TPIDR_EL1 holds this core's number in Cores (Bridge.h,
+    // arch_core_number). It's UNKNOWN at reset, and the first core is 0.
+    msr     tpidr_el1, xzr
+
     ldr     x0, =exception_vectors
     msr     vbar_el1, x0
     isb

@@ -10,6 +10,7 @@ enum StartInfo {
     // hvm_start_info fields, as byte offsets.
     private static let magicOffset = 0
     private static let versionOffset = 4
+    private static let rsdpAddressOffset = 32
     private static let memoryMapAddressOffset = 40
     private static let memoryMapCountOffset = 48
     /// The size of version 1, the first with the memory map. Later
@@ -75,6 +76,15 @@ enum StartInfo {
         _ = reserved.append(MemoryRange(start: address, size: size), "PVH start_info")
         _ = reserved.append(MemoryRange(start: UInt(mapAddress), size: count * entrySize), "PVH memory map")
         return BootMemory(ram: map, reserved: reserved)
+    }
+
+    /// The RSDP's address from the `hvm_start_info` at `address`, which
+    /// `memory(at:readable:)` has already read, or 0 if the boot loader
+    /// left it out, as QEMU does.
+    static func rsdpAddress(at address: UInt, readable: Range<UInt>) throws(StartInfoError) -> UInt {
+        let info = try bytes(at: address, count: size, readable: readable, orThrow: .outOfReach)
+        let rsdp = read64(info, at: rsdpAddressOffset)
+        return rsdp <= UInt64(UInt.max) ? UInt(rsdp) : 0
     }
 
     /// `count` bytes at `address`, if they all lie in `readable`.

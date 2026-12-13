@@ -1,7 +1,8 @@
-/// Set by the first panic. Osmium runs on one core, and a panic disables
+/// Set by the first panic. Only the first core runs, and a panic disables
 /// interrupts first, so nothing else can touch it while a panic is in
-/// progress.
-nonisolated(unsafe) private var isPanicking = false
+/// progress. While it's set, the console writes without its lock, which
+/// whatever panicked may hold.
+nonisolated(unsafe) private(set) var isPanicking = false
 
 /// Stops the kernel with a message. Use it when carrying on would mean
 /// running with bad state.

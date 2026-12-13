@@ -8,7 +8,8 @@ choosing the folder is the choice of architecture.
 ## What a folder provides
 
 - `arch.mk`: `SWIFT_TARGET`, `CLANG_TARGET`, any `ARCH_SWIFTFLAGS` and
-  `ARCH_CFLAGS`, the `QEMU` command and `QEMU_FLAGS` for `make run`, and
+  `ARCH_CFLAGS`, the `QEMU` command and `QEMU_FLAGS` for `make run`, with
+  `-smp 4`, which the `Cores` suite expects, and
   `QEMU_TEST_FLAGS`, which `make test` adds so `exitQEMU` works. Set
   `BOOT_IMAGE_FORMAT := binary` to boot a flat copy of the ELF, made with
   `llvm-objcopy`, instead of the ELF itself, as aarch64 does for its Linux
@@ -22,7 +23,8 @@ choosing the folder is the choice of architecture.
   4 KiB guard page with a stack above it, and defines
   `THREAD_STACK_COUNT`, which must match `Threads.capacity` less one. aarch64's also defines `__kernel_size` for its
   Image header.
-- `Boot.S`: `_start`, which sets up the stack, zeroes `.bss`, maps
+- `Boot.S`: `_start`, which sets up the stack, sets the register
+  `arch_core_number` reads to give 0, zeroes `.bss`, maps
   `Platform.mappedMemory` one to one, except the guard pages under the
   two stacks and at the start of each thread stack slot, which it leaves
   unmapped, installs the exception handlers, and
@@ -70,7 +72,7 @@ choosing the folder is the choice of architecture.
   | `static let mappedMemory: Range<UInt>` | What `Boot.S` maps one to one, which the boot loader's data must be inside. Its end must be on a 2 MiB boundary |
   | `static let memoryLimit: UInt` | RAM at or above this isn't mapped |
   | `static func mapRAM(_ range: MemoryRange) -> UInt` | Maps `range`, in whole 2 MiB pages above `mappedMemory`, one to one as cached memory, with tables from `pageTablePool`. Returns where it stopped, which is before `range.end` only if the pool ran out |
-  | `static func start(bootArgument: UInt) -> BootMemory` | Panics if the CPU isn't in the state the kernel expects, reads what the boot loader passed, and returns the RAM it reported and what's reserved in it, including the boot loader's own data |
+  | `static func start(bootArgument: UInt) -> BootMemory` | Panics if the CPU isn't in the state the kernel expects, reads what the boot loader passed, records the cores the firmware lists with `Cores.record(_:)`, the one booted on first, and returns the RAM it reported and what's reserved in it, including the boot loader's own data |
   | `static func write(_ byte: UInt8)` | Writes one byte to the serial port |
   | `static func startSerialInput()` | Turns on the serial port's receive interrupt, whose handler gives each byte to `Console.received(_:)`, and takes any bytes already waiting. Called once, after `startInterrupts()` and `Console.prepareInput()` |
   | `static func powerOff() -> Never` | Turns the machine off |
@@ -83,5 +85,11 @@ choosing the folder is the choice of architecture.
   | `static func interruptSelf()` | Sends this core an interrupt that nothing handles; test kernels only |
   | `static func sendTestInterrupt()` | Sends this core the interrupt whose handler runs `TestInterrupt.handler`, which `arch_interrupt` ends with an EOI; test kernels only |
   | `static func stopTimer()` | Stops the timer interrupting; test kernels only |
+
+`Kernel/Bridge.h` gives each architecture `arch_core_number` and
+`arch_set_core_number`, which keep the core's number in a register only
+the kernel uses, `arch_core_hardware_id`, the ID the firmware lists the
+core by, and `arch_spin_hint`, which a core runs while it waits for a
+spin lock.
 
 If a folder is missing a member, the build fails with an error naming it.

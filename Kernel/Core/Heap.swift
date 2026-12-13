@@ -218,10 +218,16 @@ enum HeapFreeError: Error, Equatable {
     }
 }
 
-/// The kernel's heap. `posix_memalign` and `free` use it in a critical
-/// section, since a thread may be preempted, and another thread use the
-/// heap, at any time. Interrupt handlers never allocate.
+/// The kernel's heap. `posix_memalign` and `free` use it holding
+/// `memoryLock`, since a thread may be preempted, and another thread use
+/// the heap, at any time. Interrupt handlers never allocate.
 nonisolated(unsafe) var heap = Heap()
+
+/// Held while using `heap` or `pageAllocator`, which the heap takes its
+/// pages from. No other lock is taken while it's held, so it can be taken
+/// while holding any other, as ending a thread frees its closure holding
+/// the thread table's.
+let memoryLock = SpinLock()
 
 /// POSIX's posix_memalign, which Embedded Swift calls for every
 /// allocation. It panics when memory runs out, saying how much was asked
@@ -238,7 +244,7 @@ func posixMemalign(_ result: UnsafeMutablePointer<UnsafeMutableRawPointer?>?, _ 
     else {
         return 22
     }
-    let allocated = withInterruptsDisabled {
+    let allocated = memoryLock.withLock {
         heap.allocate(size: Int(size), alignment: Int(alignment), from: &pageAllocator)
     }
     guard let pointer = allocated else {
@@ -263,7 +269,7 @@ func heapFree(_ pointer: UnsafeMutableRawPointer?) {
     guard let pointer else {
         return
     }
-    let failure = withInterruptsDisabled {
+    let failure = memoryLock.withLock {
         heap.release(pointer, to: &pageAllocator)
     }
     if let error = failure {

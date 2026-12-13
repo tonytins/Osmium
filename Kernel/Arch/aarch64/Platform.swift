@@ -28,8 +28,8 @@ enum Platform {
     static let deviceMemory: Range<UInt> = 0..<0x4000_0000
 
     /// Checks the kernel runs at EL1, which it assumes throughout, then
-    /// reads the memory, what's reserved, the console's UART, and the GIC
-    /// from the device tree whose address QEMU passed in x0. The tree must
+    /// reads the memory, what's reserved, the console's UART, the GIC, and
+    /// the cores from the device tree whose address QEMU passed in x0. The tree must
     /// be in the RAM the boot map covers, and the UART and the GIC in its
     /// device memory.
     static func start(bootArgument: UInt) -> BootMemory {
@@ -43,8 +43,10 @@ enum Platform {
                 interruptController: "arm,cortex-a15-gic",
                 readable: mappedMemory,
                 devices: deviceMemory,
+                bootCore: UInt(arch_core_hardware_id()),
             ),
         )
+        Cores.record(machine.cores)
         uartAddress = machine.consoleAddress
         consoleInterrupt = machine.consoleInterrupt
         GIC.distributor = machine.interruptController.first.start

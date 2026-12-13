@@ -57,7 +57,7 @@ extension Shell {
     }
 
     mutating func memory() {
-        let (free, total, records) = withInterruptsDisabled {
+        let (free, total, records) = memoryLock.withLock {
             (UInt(pageAllocator.freePages), UInt(pageAllocator.totalPages), UInt(pageAllocator.recordPages))
         }
         terminal.write("Pages   ")
@@ -72,7 +72,7 @@ extension Shell {
         terminal.write(decimal: records)
         terminal.write(" holding the page allocator's records\n")
         terminal.write("Heap    ")
-        terminal.write(decimal: withInterruptsDisabled { heap.allocations })
+        terminal.write(decimal: memoryLock.withLock { heap.allocations })
         terminal.write(" allocations since the boot\n")
         terminal.write("Input   ")
         terminal.write(decimal: UInt(Console.waitingInput))

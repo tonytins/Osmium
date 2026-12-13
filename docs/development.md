@@ -108,6 +108,7 @@ printf 'version\npoweroff\n' | make run
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on x86_64 (QEMU q35)
+Cores 4, booted on hardware ID 0; only that one runs for now
 Kernel image 0x0000000000100000 to 0x0000000000131000 (196 KiB)
 Memory 0x0000000000000000 to 0x000000000009fc00 (639 KiB)
 Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)

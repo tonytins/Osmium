@@ -14,6 +14,17 @@ func kmain(_ bootArgument: UInt) -> Never {
 
     let memory = Platform.start(bootArgument: bootArgument)
 
+    Console.write("Cores ")
+    Console.write(decimal: UInt(Cores.count))
+    if Cores.listed > Cores.count {
+        Console.write(" of the ")
+        Console.write(decimal: UInt(Cores.listed))
+        Console.write(" listed, the most Osmium runs on")
+    }
+    Console.write(", booted on hardware ID ")
+    Console.write(decimal: Cores.hardwareID(of: 0))
+    Console.write("; only that one runs for now\n")
+
     let start = kernel_image_start()
     let end = kernel_image_end()
     Console.write("Kernel image ")

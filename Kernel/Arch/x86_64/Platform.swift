@@ -17,8 +17,9 @@ enum Platform {
     nonisolated(unsafe) private(set) static var localAPIC: UInt = 0
 
     /// Reads the RAM from PVH's start_info, whose address QEMU passed in
-    /// ebx, and maps the local APIC, which interrupts need. Boot.S has
-    /// already stopped if the CPU has no long mode.
+    /// ebx, maps the local APIC, which interrupts need, and reads the
+    /// cores from ACPI's MADT. Boot.S has already stopped if the CPU has no
+    /// long mode.
     ///
     /// The first 1 MiB is reserved as well. The PC keeps the real-mode
     /// interrupt table, the BIOS data area, and the EBDA there, which the
@@ -30,7 +31,66 @@ enum Platform {
         _ = memory.reserved.append(MemoryRange(start: 0, size: 0x10_0000), "first 1 MiB, for the BIOS")
         localAPIC = mapLocalAPIC()
         mapIOAPIC()
+        Cores.record(readCores(startInfoAt: bootArgument))
         return memory
+    }
+
+    /// Where section 5.2.5.1 of the ACPI Specification has the operating
+    /// system look for the RSDP when the boot loader doesn't pass it: the
+    /// EBDA, whose segment the BIOS data area keeps at 0x40E, and the
+    /// BIOS's read-only memory at 0xE0000 to 0xFFFFF.
+    private static let biosDataEBDASegment: UInt = 0x40E
+    private static let biosReadOnlyMemory: Range<UInt> = 0xE_0000..<0x10_0000
+
+    /// The cores in ACPI's MADT, found through start_info's RSDP or, as
+    /// QEMU leaves that out, by searching the BIOS's memory for it. Panics,
+    /// saying why, if they can't be read.
+    private static func readCores(startInfoAt address: UInt) -> CoreList {
+        var rsdp = (try? StartInfo.rsdpAddress(at: address, readable: mappedMemory)) ?? 0
+        if rsdp == 0 {
+            // The segment is a 16-bit value in real-mode units of 16 bytes.
+            let segment = UInt(UnsafePointer<UInt16>(bitPattern: biosDataEBDASegment)!.pointee)
+            let ebda = segment << 4
+            if ebda >= 0x400, ebda < biosReadOnlyMemory.lowerBound {
+                rsdp = ACPI.findRSDP(in: ebda..<min(ebda + 1024, biosReadOnlyMemory.lowerBound)) ?? 0
+            }
+        }
+        if rsdp == 0 {
+            rsdp = ACPI.findRSDP(in: biosReadOnlyMemory) ?? 0
+        }
+        do throws(ACPIError) {
+            return try ACPI.cores(rsdpAt: rsdp, boot: UInt(arch_core_hardware_id()), reach: reachTable)
+        } catch {
+            panic("Can't read the cores from ACPI's tables.") {
+                Console.write("  ")
+                Console.write(error.message)
+                Console.write("\n  RSDP at ")
+                Console.write(hex: rsdp)
+                Console.write("\n")
+            }
+        }
+    }
+
+    /// Makes `range`, an ACPI table, readable: it's either in the boot map,
+    /// or mapped here as cached memory, in 2 MiB pages, below
+    /// `memoryLimit`. The tables are in RAM the memory map marks as ACPI's,
+    /// which `mapRAM` leaves out.
+    private static func reachTable(_ range: MemoryRange) -> Bool {
+        if range.start >= mappedMemory.lowerBound, range.end <= mappedMemory.upperBound {
+            return true
+        }
+        guard range.end <= memoryLimit else {
+            return false
+        }
+        var page = range.start & ~(largePageSize - 1)
+        defer { arch_page_tables_changed() }
+        while page < range.end {
+            guard map(page, flags: cachedPage) else {
+                return false
+            }
+            page += largePageSize
+        }
+        return true
     }
 
     /// Maps the 2 MiB page holding the I/O APIC's registers, at

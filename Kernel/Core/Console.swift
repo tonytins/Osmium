@@ -1,10 +1,13 @@
+import Synchronization
+
 /// Text on the platform's serial port. Writing allocates nothing, so it
 /// works before the heap, in a panic, and in an interrupt: write static
 /// strings and numbers piece by piece.
 ///
-/// Each call writes in a critical section, so its text comes out whole
-/// even when threads are preempted. A line made of several calls can mix
-/// with another thread's.
+/// Each call writes holding the output lock, so its text comes out whole
+/// even when threads are preempted, or write from another core. A line
+/// made of several calls can mix with another thread's. A panic writes
+/// without the lock, which whatever panicked may hold.
 ///
 /// What arrives on the port is kept, byte for byte, in a queue that
 /// `read()` takes from. The UART's interrupt handler hands each byte to
@@ -18,9 +21,19 @@ enum Console {
     /// handler that adds to it mustn't.
     nonisolated(unsafe) private static let input = BoundedQueue<256, UInt8>()
 
+    /// Held while writing, so one call's text comes out whole.
+    private static let outputLock = SpinLock()
+
+    /// How many received bytes were dropped because `inputCapacity` bytes
+    /// were already waiting. An atomic, since any core's interrupt handler
+    /// may count one.
+    private static let dropped = Atomic<UInt>(0)
+
     /// How many received bytes were dropped because `inputCapacity`
     /// bytes were already waiting.
-    nonisolated(unsafe) private(set) static var droppedInput: UInt = 0
+    static var droppedInput: UInt {
+        dropped.load(ordering: .relaxed)
+    }
 
     /// Makes the input queue. `kmain` calls it once the heap works, before
     /// interrupts are on.
@@ -33,10 +46,8 @@ enum Console {
     /// already waiting. Never blocks or allocates, so the UART's
     /// interrupt handler can call it.
     static func received(_ byte: UInt8) {
-        withInterruptsDisabled {
-            if !input.add(byte) {
-                droppedInput &+= 1
-            }
+        if !input.add(byte) {
+            dropped.wrappingAdd(1, ordering: .relaxed)
         }
     }
 
@@ -53,13 +64,13 @@ enum Console {
     }
 
     static func write(_ byte: UInt8) {
-        withInterruptsDisabled {
+        withOutputLock {
             writeUnlocked(byte)
         }
     }
 
     static func write(_ text: StaticString) {
-        withInterruptsDisabled {
+        withOutputLock {
             text.withUTF8Buffer { bytes in
                 for byte in bytes {
                     writeUnlocked(byte)
@@ -70,20 +81,30 @@ enum Console {
 
     /// Writes `value` as `0x` and 16 hex digits, so addresses line up.
     static func write(hex value: UInt) {
-        withInterruptsDisabled {
+        withOutputLock {
             formatHex(value) { writeUnlocked($0) }
         }
     }
 
     static func write(decimal value: UInt) {
-        withInterruptsDisabled {
+        withOutputLock {
             formatDecimal(value) { writeUnlocked($0) }
         }
     }
 
+    /// Runs `body` holding the output lock, or, during a panic, with
+    /// interrupts disabled and without it.
+    private static func withOutputLock(_ body: () -> Void) {
+        if isPanicking {
+            body()
+        } else {
+            outputLock.withLock(body)
+        }
+    }
+
     /// Writes `byte`, with a carriage return before a new line, which
-    /// serial terminals need to go back to column 0. Interrupts must be
-    /// disabled.
+    /// serial terminals need to go back to column 0. The output lock must
+    /// be held, or a panic in progress.
     private static func writeUnlocked(_ byte: UInt8) {
         if byte == UInt8(ascii: "\n") {
             Platform.write(UInt8(ascii: "\r"))

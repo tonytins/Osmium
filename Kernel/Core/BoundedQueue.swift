@@ -15,19 +15,22 @@ final class BoundedQueue<let capacity: Int, Element> {
     private var items = InlineArray<capacity, Element?>(repeating: nil)
     private var first = 0
     private var stored = 0
+    /// Held while using the items. Taken before the thread table's lock
+    /// when both are needed.
+    private let lock = SpinLock()
 
     init() {}
 
     /// How many items are waiting to be taken.
     var count: Int {
-        withInterruptsDisabled { stored }
+        lock.withLock { stored }
     }
 
     /// Adds `item` after the others, and wakes any thread waiting to take
     /// one. Returns false, and leaves the queue as it was, if it's full.
     /// Safe in an interrupt handler.
     func add(_ item: Element) -> Bool {
-        withInterruptsDisabled {
+        lock.withLock {
             guard stored < capacity else {
                 return false
             }
@@ -44,11 +47,12 @@ final class BoundedQueue<let capacity: Int, Element> {
     /// one. Never call it in an interrupt handler, which would block the
     /// thread it interrupted.
     func take() -> Element {
-        withInterruptsDisabled {
-            // Checked with interrupts off, so an item added by an interrupt
-            // can't land between the check and blocking.
+        lock.withLock {
+            // Checked holding the lock, which blocking lets go of only once
+            // the thread is marked as waiting, so an item added between the
+            // check and blocking still wakes it.
             while stored == 0 {
-                Threads.block(.item(ObjectIdentifier(self)))
+                Threads.block(.item(ObjectIdentifier(self)), releasing: lock)
             }
             guard let item = items[first].take() else {
                 panic("A queue lost an item.")

@@ -235,6 +235,71 @@ struct DeviceTree {
         return map
     }
 
+    /// The cores under `/cpus` (section 3.7): each child whose
+    /// `device_type` is `cpu` and whose `status`, if it has one, is
+    /// `okay`, by the MPIDR_EL1 affinity in its `reg`, which `/cpus`'s
+    /// `#address-cells` sizes. `boot` is the hardware ID of the core the
+    /// kernel booted on, which must be among them.
+    func cores(boot: UInt) throws(DeviceTreeError) -> CoreList {
+        var list = CoreList(boot: boot)
+        var inCPUs = false
+        var addressCells: UInt32 = 2
+        var isCPU = false
+        var isUsable = true
+        var reg: UnsafeRawBufferPointer?
+
+        try walk { (event: Event, depth: Int) throws(DeviceTreeError) in
+            switch event {
+            case .beginNode(let name) where depth == 1:
+                inCPUs = equals(name, "cpus")
+            case .property(let name, let value) where depth == 1 && inCPUs:
+                if equals(name, "#address-cells") {
+                    addressCells = try Self.cell(value)
+                }
+            case .endNode where depth == 1:
+                inCPUs = false
+            case .beginNode where depth == 2 && inCPUs:
+                isCPU = false
+                isUsable = true
+                reg = nil
+            case .property(let name, let value) where depth == 2 && inCPUs:
+                if equals(name, "device_type") {
+                    isCPU = equals(stringValue(value), "cpu")
+                } else if equals(name, "status") {
+                    let status = stringValue(value)
+                    isUsable = equals(status, "okay") || equals(status, "ok")
+                } else if equals(name, "reg") {
+                    reg = value
+                }
+            case .endNode where depth == 2 && inCPUs:
+                guard isCPU, isUsable else {
+                    break
+                }
+                // A core's reg is its MPIDR affinity, one or two cells, with
+                // no size (section 3.8, #size-cells is 0 under /cpus).
+                guard (1...2).contains(addressCells) else {
+                    throw .unsupportedCoreCells
+                }
+                guard let reg, reg.count == Int(addressCells) * 4 else {
+                    throw .malformed
+                }
+                guard list.append(UInt(Self.readCells(reg, at: 0, count: addressCells))) else {
+                    throw .duplicateCore
+                }
+            default:
+                break
+            }
+        }
+
+        guard list.listed > 0 else {
+            throw .noCores
+        }
+        guard list.hasBoot else {
+            throw .bootCoreNotListed
+        }
+        return list
+    }
+
     /// The device `/chosen`'s `stdout-path` names (section 3.6), which the
     /// boot loader means for the console.
     ///
@@ -628,6 +693,10 @@ enum DeviceTreeError: Error, Equatable {
     case consoleInterruptParentUnsupported
     case unsupportedInterruptCells
     case consoleInterruptUnsupported
+    case noCores
+    case unsupportedCoreCells
+    case duplicateCore
+    case bootCoreNotListed
 
     var message: StaticString {
         switch self {
@@ -661,6 +730,10 @@ enum DeviceTreeError: Error, Equatable {
         case .consoleInterruptParentUnsupported: "The stdout-path node names an interrupt-parent other than the root's, which Osmium doesn't follow."
         case .unsupportedInterruptCells: "The interrupt controller's #interrupt-cells isn't 3, as a GIC's are."
         case .consoleInterruptUnsupported: "The console's interrupt isn't a GIC shared peripheral interrupt, triggered on a rising edge or a high level."
+        case .noCores: "/cpus lists no usable core."
+        case .unsupportedCoreCells: "/cpus's #address-cells isn't 1 or 2."
+        case .duplicateCore: "/cpus lists the same core twice."
+        case .bootCoreNotListed: "/cpus doesn't list the core the kernel booted on."
         }
     }
 }
@@ -684,6 +757,8 @@ struct MachineDescription {
     /// The interrupt controller's first two register ranges: a GICv2's
     /// distributor and CPU interface.
     let interruptController: (first: MemoryRange, second: MemoryRange)
+    /// The cores, the one the kernel booted on first.
+    let cores: CoreList
 }
 
 /// What the boot needs from a device tree, and where the kernel can reach.
@@ -698,10 +773,12 @@ struct MachineRequirements {
     /// The device memory the console's and the interrupt controller's
     /// registers must be inside.
     let devices: Range<UInt>
+    /// The hardware ID of the core the kernel booted on.
+    let bootCore: UInt
 }
 
-/// Reads the memory, what's reserved, the console, and the interrupt
-/// controller from the device tree at `address`.
+/// Reads the memory, what's reserved, the console, the interrupt
+/// controller, and the cores from the device tree at `address`.
 func readMachine(deviceTreeAt address: UInt, _ requirements: MachineRequirements) throws(DeviceTreeError) -> MachineDescription {
     let tree = try DeviceTree(address: address, readable: requirements.readable)
     let console = try tree.console()
@@ -728,6 +805,7 @@ func readMachine(deviceTreeAt address: UInt, _ requirements: MachineRequirements
         consoleAddress: console.address,
         consoleInterrupt: interrupt,
         interruptController: (first, second),
+        cores: try tree.cores(boot: requirements.bootCore),
     )
 }
 

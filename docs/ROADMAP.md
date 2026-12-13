@@ -1,6 +1,6 @@
 # Osmium roadmap
 
-> **Last updated:** 2026-12-13 · **Latest release:** 0.3, Rigil Kentaurus, complete, not yet tagged · **In development:** none; 0.4, Arcturus, is being planned
+> **Last updated:** 2026-12-13 · **Latest release:** 0.3, Rigil Kentaurus, complete, not yet tagged · **In development:** 0.4, Arcturus
 
 Where Osmium is going: the release in development, the ones after it, and
 ideas not yet given a release. How the kernel works today, and what it can't
@@ -39,7 +39,7 @@ stage to the next, and add a line to the revision history.
 | 0.1 | Sirius | complete, not yet tagged | The foundations: booting on aarch64 and x86_64 under QEMU, panics, kernel test suites, CI, debugging, and docs |
 | 0.2 | Canopus | complete, not yet tagged | Memory and time: knowing the machine, versions, a heap, paging, interrupts, and timers |
 | 0.3 | Rigil Kentaurus | complete, not yet tagged | Tasks and input |
-| 0.4 | Arcturus | considered | More cores, processes, files, and programs, for graphics and the keyboard |
+| 0.4 | Arcturus | in development | More cores, processes, files, and programs, for graphics and the keyboard |
 | 0.5 | Vega | considered | The desktop |
 
 ## 0.1, Sirius
@@ -166,7 +166,7 @@ a thread that stops reading its events as not responding, which waits for
 
 ## 0.4, Arcturus
 
-Considered, with a plan. Graphics and the keyboard are its goal, and
+In development. Graphics and the keyboard are its goal, and
 everything before them is there so the kernel can carry them: more than one
 core, memory the kernel protects, processes that a crash ends without
 taking the system down, files, programs, and drivers as modules. It's where
@@ -281,6 +281,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | 0.4, Arcturus, is in development, and 0.4.1xx, more cores, begins with `GitVersion.txt` at `0.4.100`: locks and a record for each core, still on one core, then starting the other cores, then threads on every core, then suites and docs. By my decision, the cores will share one thread table, as in xv6, rather than have a queue each, as in Haiku. State threads and interrupts share is now guarded by a `SpinLock`, which a core holds with interrupts disabled and which panics, as Haiku's do, when it's taken with interrupts on, taken twice, released by a core that doesn't hold it, or held too long; new `SpinLockInterruptsOn`, `SpinLockTakenTwice`, `SpinLockNotHeld`, and `SpinLockHeldTooLong` suites check each, and a `SpinLock` suite the rest. The thread table's lock is held across a switch. Each core reads its number from `TPIDR_EL1` or the GS base, and the boot finds the cores in the device tree's `/cpus` or, through a new reader, ACPI's MADT, which new `Cores` and `ACPI` suites and the `DeviceTree` suite check. QEMU now boots with `-smp 4`; only the first core runs. |
 | 2026-12-13 | minor | 0.4, Arcturus, gets its plan, by my decision, and stays considered. Graphics and the keyboard remain its goal, and the bands before them make the kernel ready to carry them: more cores, kernel memory protection, processes, files, ELF programs, and drivers as modules, with Haiku as the main reference. Osmium is Unix-like, with the structure of Haiku's kernel. RISC-V, networking, ASLR, and SMAP move to Ideas, and the second core and apps as separate files come off it. |
 | 2026-12-13 | minor | 0.3, Rigil Kentaurus, is complete, not yet tagged, with every band ticked. 0.4, Arcturus, stays considered while its plan is discussed, and `GitVersion.txt` stays at `0.3.400` until it begins. |
 | 2026-12-13 | minor | The shell's failure paths and powering off land, completing 0.3.4xx, the shell, and with it the last of 0.3's bands. `panic` panics, and `fault` reads `Platform.memoryLimit`, which is never mapped, for a data abort or a page fault. A new protocol line, `SUITE EXPECT POWER OFF`, which `context.expectPowerOff()` writes, lets a suite end by turning the machine off: it passes when QEMU exits with no panic and no `SUITE DONE`. New `ShellPanic`, `ShellFault`, and `ShellPowerOff` suites run each. |

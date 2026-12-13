@@ -121,6 +121,9 @@ uint64_t registers_survive_switch(uint64_t pattern, void (*yield)(void));
 // the BadStack suite. From Boot.S; only test kernels link it.
 _Noreturn void fault_on_stack(uintptr_t stack_pointer);
 
+// The most cores the kernel runs on. Cores.capacity must match.
+#define CORE_CAPACITY 8
+
 // Fills every general-purpose and SIMD register it may use with a pattern,
 // counts `iterations` down, and returns 1 if every register still holds
 // its pattern, or 0 if an interrupt changed one, for the Timer suite.
@@ -160,6 +163,16 @@ static inline uintptr_t fixture_interrupts_dtb_address(void) {
 static inline size_t fixture_interrupts_dtb_size(void) {
     extern char fixture_interrupts_dtb[], fixture_interrupts_dtb_end[];
     return (size_t)(fixture_interrupts_dtb_end - fixture_interrupts_dtb);
+}
+
+static inline uintptr_t fixture_cores_dtb_address(void) {
+    extern char fixture_cores_dtb[];
+    return (uintptr_t)fixture_cores_dtb;
+}
+
+static inline size_t fixture_cores_dtb_size(void) {
+    extern char fixture_cores_dtb[], fixture_cores_dtb_end[];
+    return (size_t)(fixture_cores_dtb_end - fixture_cores_dtb);
 }
 
 static inline uintptr_t fixture_pvh_start_info_address(void) {
@@ -245,6 +258,33 @@ static inline void arch_timer_set_control(uint64_t value) {
     __asm__ volatile("msr cntv_ctl_el0, %0\n\tisb" : : "r"(value) : "memory");
 }
 
+// This core's number in Cores, kept in TPIDR_EL1, which only EL1 and
+// above can read or write (Arm ARM D19.2.144). Boot.S sets it to 0 on the
+// first core before any Swift runs.
+static inline uint64_t arch_core_number(void) {
+    uint64_t number;
+    __asm__ volatile("mrs %0, tpidr_el1" : "=r"(number));
+    return number;
+}
+
+static inline void arch_set_core_number(uint64_t number) {
+    __asm__ volatile("msr tpidr_el1, %0" : : "r"(number) : "memory");
+}
+
+// This core's affinity fields from MPIDR_EL1 (Arm ARM D19.2.101): Aff3 in
+// bits 39:32 and Aff2 to Aff0 in bits 23:0, as a device tree's /cpus
+// nodes give them in reg.
+static inline uint64_t arch_core_hardware_id(void) {
+    uint64_t mpidr;
+    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
+    return mpidr & 0xFF00FFFFFFull;
+}
+
+// Tells the core it's spinning on a lock (YIELD, Arm ARM C6.2.411).
+static inline void arch_spin_hint(void) {
+    __asm__ volatile("yield" : : : "memory");
+}
+
 uint64_t arch_current_el(void);
 uint64_t arch_system_control(void);
 void arch_psci_system_off(void);
@@ -253,6 +293,36 @@ _Noreturn void arch_halt(void);
 #endif
 
 #if defined(__x86_64__)
+// Each core's number in Cores, from Runtime/Cores.c: entry n holds n. A
+// core's GS base (the IA32_GS_BASE MSR, 0xC0000101) points to its own
+// entry, so reading %gs:0 gives its number in one load. Boot.S points the
+// first core's at entry 0 before any Swift runs.
+extern uint64_t core_numbers[CORE_CAPACITY];
+
+static inline uint64_t arch_core_number(void) {
+    uint64_t number;
+    __asm__ volatile("movq %%gs:0, %0" : "=r"(number));
+    return number;
+}
+
+static inline void arch_set_core_number(uint64_t number) {
+    uint64_t address = (uint64_t)(uintptr_t)&core_numbers[number];
+    __asm__ volatile("wrmsr" : : "c"(0xC0000101), "a"((uint32_t)address), "d"((uint32_t)(address >> 32)) : "memory");
+}
+
+// This core's initial APIC ID, from CPUID leaf 1's EBX bits 31:24 (Intel
+// SDM Vol. 2A, CPUID), as ACPI's MADT lists it.
+static inline uint64_t arch_core_hardware_id(void) {
+    uint32_t eax, ebx, ecx, edx;
+    __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(1), "c"(0));
+    return ebx >> 24;
+}
+
+// Tells the core it's spinning on a lock (PAUSE, Intel SDM Vol. 2B).
+static inline void arch_spin_hint(void) {
+    __asm__ volatile("pause" : : : "memory");
+}
+
 // Sets RFLAGS.IF, so interrupts are delivered.
 static inline void arch_enable_interrupts(void) {
     __asm__ volatile("sti" : : : "memory");

@@ -56,7 +56,7 @@ enum Suite {
             let virt = fixture_virt_dtb_address()
             // QEMU's PL011 is 4 KiB at 0x09000000.
             let requirements = { (devices: Range<UInt>) in
-                MachineRequirements(console: "arm,pl011", interruptController: "arm,cortex-a15-gic", readable: everything, devices: devices)
+                MachineRequirements(console: "arm,pl011", interruptController: "arm,cortex-a15-gic", readable: everything, devices: devices, bootCore: 0)
             }
             context.expect(
                 machineError(virt, requirements(0..<0x0900_0000)) == .consoleOutOfReach,
@@ -68,7 +68,7 @@ enum Suite {
             )
             context.expect(machineError(virt, requirements(0..<0x0900_1000)) == nil, "the console just fits")
             context.expect(
-                machineError(virt, MachineRequirements(console: "ns16550a", interruptController: "arm,cortex-a15-gic", readable: everything, devices: everything))
+                machineError(virt, MachineRequirements(console: "ns16550a", interruptController: "arm,cortex-a15-gic", readable: everything, devices: everything, bootCore: 0))
                     == .consoleNotCompatible,
                 "a UART the kernel can't drive",
             )
@@ -219,7 +219,7 @@ enum Suite {
         run.test("refuses an interrupt controller it can't drive or reach") { context in
             let virt = fixture_virt_dtb_address()
             let requirements = { (controller: StaticString, devices: Range<UInt>) in
-                MachineRequirements(console: "arm,pl011", interruptController: controller, readable: everything, devices: devices)
+                MachineRequirements(console: "arm,pl011", interruptController: controller, readable: everything, devices: devices, bootCore: 0)
             }
             context.expect(
                 machineError(virt, requirements("arm,gic-v3", everything)) == .interruptControllerNotCompatible,
@@ -349,6 +349,42 @@ enum Suite {
             context.expect(error(reservationsOf: tree) == .unsupportedReservedMemory, "non-empty ranges")
         }
 
+        run.test("reads the one core in QEMU's device tree") { context in
+            let cores = try? DeviceTree(fixture()).cores(boot: 0)
+            context.expect(cores?.count == 1 && cores?.listed == 1, "one core")
+            context.expect(cores?[0] == 0, "MPIDR affinity 0")
+        }
+        run.test("reads usable cores, the boot core first") { context in
+            guard let cores = try? DeviceTree(fixture(.cores)).cores(boot: 0x101) else {
+                context.expect(false, "the fixture reads")
+                return
+            }
+            context.expect(cores.listed == 9, "nine usable, leaving out the disabled one and what isn't a core")
+            context.expect(cores.count == Cores.capacity, "only as many as the kernel runs on are kept")
+            context.expect(cores[0] == 0x101, "the boot core is core 0")
+            context.expect(cores[1] == 0x0 && cores[2] == 0x1 && cores[3] == 0x100, "then the rest in order")
+            context.expect(cores[4] == 0x102 && cores[7] == 0x105, "skipping the boot core")
+        }
+        run.test("refuses /cpus without the boot core") { context in
+            context.expect(error(coresOf: fixture(.cores), boot: 0x200) == .bootCoreNotListed, "a disabled core")
+            context.expect(error(coresOf: fixture(.cores), boot: 0x7) == .bootCoreNotListed, "a core not listed")
+            context.expect(error(coresOf: fixture(.reserved), boot: 0) == .noCores, "no /cpus")
+        }
+        run.test("refuses broken /cpus") { context in
+            let duplicate = changedFixture(.cores) { bytes in
+                put32(bytes, at: wordOffset(in: .cores, of: 0x106)!, 0x1)
+            }
+            context.expect(error(coresOf: duplicate, boot: 0) == .duplicateCore, "the same core twice")
+            let threeCells = changedFixture(.cores) { bytes in
+                put32(bytes, at: valueOffset(in: .cores, node: "cpus", property: "#address-cells")!, 3)
+            }
+            context.expect(error(coresOf: threeCells, boot: 0) == .unsupportedCoreCells, "three address cells")
+            let twoCells = changedFixture(.cores) { bytes in
+                put32(bytes, at: valueOffset(in: .cores, node: "cpus", property: "#address-cells")!, 2)
+            }
+            context.expect(error(coresOf: twoCells, boot: 0) == .malformed, "a reg shorter than its cells")
+        }
+
         run.test("a memory map holds 16 ranges") { context in
             var map = MemoryMap()
             var accepted = 0
@@ -385,6 +421,15 @@ enum Suite {
         }
     }
 
+    private static func error(coresOf bytes: UnsafeRawBufferPointer, boot: UInt) -> DeviceTreeError? {
+        do throws(DeviceTreeError) {
+            _ = try DeviceTree(bytes).cores(boot: boot)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
     private static func error(reservationsOf bytes: UnsafeRawBufferPointer) -> DeviceTreeError? {
         do throws(DeviceTreeError) {
             _ = try DeviceTree(bytes).reservations()
@@ -401,6 +446,7 @@ enum Suite {
             interruptController: "arm,cortex-a15-gic",
             readable: everything,
             devices: everything,
+            bootCore: 0,
         )
     }
 
@@ -455,6 +501,8 @@ enum Suite {
         case reserved
         /// interrupts.dts: UARTs whose interrupts differ.
         case interrupts
+        /// cores.dts: more cores than the kernel runs on.
+        case cores
     }
 
     private static func fixture(_ which: Fixture = .virt) -> UnsafeRawBufferPointer {
@@ -470,6 +518,11 @@ enum Suite {
             UnsafeRawBufferPointer(
                 start: UnsafeRawPointer(bitPattern: fixture_interrupts_dtb_address()),
                 count: fixture_interrupts_dtb_size(),
+            )
+        case .cores:
+            UnsafeRawBufferPointer(
+                start: UnsafeRawPointer(bitPattern: fixture_cores_dtb_address()),
+                count: fixture_cores_dtb_size(),
             )
         }
     }
@@ -549,6 +602,23 @@ enum Suite {
             }
         }
         return nil
+    }
+
+    /// Where the only 4-byte-aligned word in the fixture's structure block
+    /// that holds `value` is, such as a core's unique `reg`.
+    private static func wordOffset(in which: Fixture, of value: UInt32) -> Int? {
+        var found: Int?
+        var offset = structureStart(which)
+        while offset < structureEnd(which) {
+            if read32(fixture(which), at: offset) == value {
+                guard found == nil else {
+                    return nil
+                }
+                found = offset
+            }
+            offset += 4
+        }
+        return found
     }
 
     /// Where a node's name is in the fixture's structure block.

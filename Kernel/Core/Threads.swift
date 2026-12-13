@@ -138,8 +138,12 @@ struct ThreadName {
 /// The kernel's threads, in a table of fixed size so the scheduler, which
 /// runs in interrupts, never allocates. Entry 0 is the boot thread, the
 /// one `kmain` runs on, using the stack `Boot.S` set up; entry `n` runs on
-/// slot `n - 1` of `StackPool`. Osmium runs on one core, so one thread at
-/// most is running.
+/// slot `n - 1` of `StackPool`. Only the first core runs threads, so one
+/// thread at most is running.
+///
+/// The table is guarded by a `SpinLock`, which a thread switching away
+/// holds across the switch, and the thread it switches to releases, as in
+/// xv6 and Haiku: a thread is never seen half switched.
 ///
 /// A thread runs until it calls `yield()`, blocks in `join(_:)`,
 /// `Clock.sleep`, or `BoundedQueue.take()`, ends, or its time slice runs out and the timer preempts
@@ -182,6 +186,11 @@ enum Threads {
         var end = ThreadEnd.returned(status: 0)
     }
 
+    /// Held while reading or changing the table, and across a switch.
+    /// Taken after a `BoundedQueue`'s lock when both are needed, and
+    /// before `memoryLock`.
+    private static let lock = SpinLock()
+
     // The table is in static storage rather than on the heap, so the
     // scheduler and the panic path don't depend on the heap, and starting
     // the kernel allocates nothing for it. Each thread's stack pointer is
@@ -218,7 +227,7 @@ enum Threads {
 
     /// The thread running now.
     static var current: ThreadID {
-        withInterruptsDisabled {
+        lock.withLock {
             ThreadID(entry: currentEntry, generation: records[currentEntry].generation)
         }
     }
@@ -226,7 +235,7 @@ enum Threads {
     /// How many threads the table holds, the boot thread, the idle
     /// thread, and finished threads not yet joined included.
     static var count: Int {
-        withInterruptsDisabled {
+        lock.withLock {
             var count = 0
             for index in 0..<capacity where records[index].state != .free {
                 count += 1
@@ -237,14 +246,14 @@ enum Threads {
 
     /// What `thread` is doing, or nil if it's gone.
     static func state(of thread: ThreadID) -> ThreadState? {
-        withInterruptsDisabled {
+        lock.withLock {
             entry(of: thread).map { records[$0].state }
         }
     }
 
     /// `thread`'s name, or nil if it's gone.
     static func name(of thread: ThreadID) -> ThreadName? {
-        withInterruptsDisabled {
+        lock.withLock {
             entry(of: thread).map { records[$0].name }
         }
     }
@@ -253,17 +262,17 @@ enum Threads {
     /// of the processor time it has had, or nil if it's gone. The idle
     /// thread's count is the time the core rested.
     static func ticksRun(of thread: ThreadID) -> UInt? {
-        withInterruptsDisabled {
+        lock.withLock {
             entry(of: thread).map { records[$0].ticks }
         }
     }
 
     /// Every thread in the table, in order of entry, as they were at one
-    /// moment. The table is copied with interrupts off, and the list built
+    /// moment. The table is copied holding its lock, and the list built
     /// from the copy after, so the scheduler isn't held up while it
     /// allocates.
     static func list() -> [ThreadInfo] {
-        let copy = withInterruptsDisabled { records }
+        let copy = lock.withLock { records }
         var threads: [ThreadInfo] = []
         for index in 0..<capacity where copy[index].state != .free {
             let record = copy[index]
@@ -291,7 +300,7 @@ enum Threads {
 
     /// Starts a thread, which runs `entry`, or `idleLoop` if it's nil.
     private static func start(name: StaticString, _ entry: (() -> Int)?) throws(ThreadError) -> ThreadID {
-        try withInterruptsDisabled { () throws(ThreadError) -> ThreadID in
+        try lock.withLock { () throws(ThreadError) -> ThreadID in
             guard let index = (1..<capacity).first(where: { records[$0].state == .free }) else {
                 throw .tableFull
             }
@@ -306,7 +315,7 @@ enum Threads {
     /// Lets the next ready thread run, and returns when this one's turn
     /// comes again. Returns at once if no other thread is ready.
     static func yield() {
-        withInterruptsDisabled {
+        lock.withLock {
             switchToNextReady()
         }
     }
@@ -314,9 +323,10 @@ enum Threads {
     /// Blocks the running thread until `Clock.ticks` reaches `end`. Returns
     /// at once if it already has. `Clock.sleep` calls it.
     static func sleep(untilTick end: UInt) {
-        withInterruptsDisabled {
-            // Checked with interrupts off, so the tick that ends the sleep
-            // can't land between the check and blocking.
+        lock.withLock {
+            // Checked holding the lock, which the tick needs to wake
+            // anything, so the tick that ends the sleep can't land between
+            // the check and blocking.
             if Clock.ticks < end {
                 block(.time(end))
             }
@@ -329,20 +339,22 @@ enum Threads {
     /// thread and another is ready. `Clock.tick()` calls it in the timer's
     /// interrupt, and the handler calls `preemptIfDue()` once it's done.
     static func tick(now: UInt) {
-        records[currentEntry].ticks &+= 1
-        var anyReady = false
-        for index in 0..<capacity {
-            if case .blocked(.time(let end)) = records[index].state, end <= now {
-                records[index].state = .ready
+        lock.withLock {
+            records[currentEntry].ticks &+= 1
+            var anyReady = false
+            for index in 0..<capacity {
+                if case .blocked(.time(let end)) = records[index].state, end <= now {
+                    records[index].state = .ready
+                }
+                anyReady = anyReady || records[index].state == .ready
             }
-            anyReady = anyReady || records[index].state == .ready
-        }
-        if currentEntry == idle.entry {
-            turnIsOver = anyReady
-        } else if records[currentEntry].ticksLeft > 1 {
-            records[currentEntry].ticksLeft -= 1
-        } else {
-            turnIsOver = true
+            if currentEntry == idle.entry {
+                turnIsOver = anyReady
+            } else if records[currentEntry].ticksLeft > 1 {
+                records[currentEntry].ticksLeft -= 1
+            } else {
+                turnIsOver = true
+            }
         }
     }
 
@@ -351,17 +363,19 @@ enum Threads {
     /// again. Each architecture's interrupt handler calls it last, after
     /// acknowledging the timer's interrupt, with interrupts masked.
     static func preemptIfDue() {
-        guard turnIsOver else {
-            return
+        lock.withLock {
+            guard turnIsOver else {
+                return
+            }
+            turnIsOver = false
+            switchToNextReady()
         }
-        turnIsOver = false
-        switchToNextReady()
     }
 
     /// Waits for `thread` to end, gives its entry back, and returns how it
     /// ended. The running thread blocks until then.
     static func join(_ thread: ThreadID) throws(ThreadError) -> ThreadEnd {
-        try withInterruptsDisabled { () throws(ThreadError) -> ThreadEnd in
+        try lock.withLock { () throws(ThreadError) -> ThreadEnd in
             guard let index = entry(of: thread) else {
                 throw .noSuchThread
             }
@@ -392,7 +406,7 @@ enum Threads {
     /// anything joining it. A thread that has already ended gives it back
     /// now.
     static func detach(_ thread: ThreadID) throws(ThreadError) {
-        try withInterruptsDisabled { () throws(ThreadError) in
+        try lock.withLock { () throws(ThreadError) in
             guard let index = entry(of: thread) else {
                 throw .noSuchThread
             }
@@ -404,7 +418,7 @@ enum Threads {
             } else {
                 records[index].isDetached = true
                 // Anything joining it can't any more, and must be told.
-                wakeAll(.ending(thread))
+                wake(.ending(thread))
             }
         }
     }
@@ -415,16 +429,19 @@ enum Threads {
     /// other thread could ever run again, only the idle thread, it panics.
     static func exit(status: Int) -> Never {
         _ = arch_disable_interrupts()
+        // Held through the switch below, and released by the thread
+        // switched to. Nothing switches back here.
+        lock.acquire()
         guard (0..<capacity).contains(where: { $0 != currentEntry && $0 != idle.entry && canRunAgain(records[$0].state) }) else {
             panic("No thread is left to run.") {
                 Console.write("  the last thread that could run ended\n")
             }
         }
-        wakeAll(.ending(current))
+        wake(.ending(ThreadID(entry: currentEntry, generation: records[currentEntry].generation)))
         if records[currentEntry].isDetached {
-            // The stack is still in use until the switch below, but with
-            // interrupts off on one core, nothing can start a thread on it
-            // before then.
+            // The stack is still in use until the switch below, but only
+            // this core runs threads, and it holds the lock, so nothing
+            // can start a thread on it before then.
             free(currentEntry)
         } else {
             records[currentEntry].end = .returned(status: status)
@@ -445,14 +462,15 @@ enum Threads {
     /// outside a critical section is left half done. A thread that hasn't
     /// started yet has its closure released.
     static func end(_ thread: ThreadID) throws(ThreadError) {
-        try withInterruptsDisabled { () throws(ThreadError) in
+        try lock.withLock { () throws(ThreadError) in
             guard let index = entry(of: thread) else {
                 throw .noSuchThread
             }
             guard index != boot.entry, index != idle.entry else {
                 throw .notEndable
             }
-            // On one core, the running thread is the one calling.
+            // Only the first core runs threads, so the running thread is
+            // the one calling.
             guard index != currentEntry else {
                 throw .endingItself
             }
@@ -462,7 +480,7 @@ enum Threads {
             // Not running, so its stack isn't in use, and its saved
             // registers are never switched back to.
             closures[index] = nil
-            wakeAll(.ending(thread))
+            wake(.ending(thread))
             if records[index].isDetached {
                 free(index)
             } else {
@@ -511,19 +529,40 @@ enum Threads {
     }
 
     /// Blocks the running thread for `reason`, and runs another until
-    /// something wakes it with `wakeAll(_:)`. Interrupts must be disabled,
-    /// and stay disabled from checking whether to block to here, so the
-    /// wakeup can't be missed. The woken thread checks again, since
-    /// another may have got there first. Never call it in an interrupt
-    /// handler, or on the idle thread.
-    static func block(_ reason: WaitReason) {
+    /// something wakes it. The table's lock must be held from checking
+    /// whether to block to here, so the wakeup can't be missed. The woken
+    /// thread checks again, since another may have got there first. Never
+    /// call it in an interrupt handler, or on the idle thread.
+    private static func block(_ reason: WaitReason) {
         records[currentEntry].state = .blocked(reason)
         switchToNextReady()
     }
 
-    /// Makes every thread blocked for `reason` ready. Interrupts must be
-    /// disabled. Safe in an interrupt handler.
+    /// Blocks the running thread for `reason`, as Unix's sleep and xv6's
+    /// `sleep(chan, lk)` do, letting go of `other`, which guards what the
+    /// thread waits for, and the caller holds, only once it's marked as
+    /// waiting. Whatever wakes it holds `other` to change that state, so
+    /// the wakeup can't be missed. Returns holding `other` again. Never
+    /// call it in an interrupt handler, or on the idle thread.
+    static func block(_ reason: WaitReason, releasing other: borrowing SpinLock) {
+        lock.acquire()
+        other.release()
+        block(reason)
+        lock.release()
+        other.acquire()
+    }
+
+    /// Makes every thread blocked for `reason` ready. Safe in an interrupt
+    /// handler.
     static func wakeAll(_ reason: WaitReason) {
+        lock.withLock {
+            wake(reason)
+        }
+    }
+
+    /// Makes every thread blocked for `reason` ready. The table's lock must
+    /// be held.
+    private static func wake(_ reason: WaitReason) {
         for index in 0..<capacity where records[index].state == .blocked(reason) {
             records[index].state = .ready
         }
@@ -538,7 +577,8 @@ enum Threads {
     /// Switches to the ready thread `Policy` picks, and returns when the
     /// current one runs again. If none is ready, a thread that's still
     /// running carries on, and one that has blocked or ended gives way to
-    /// the idle thread. Interrupts must be disabled.
+    /// the idle thread. The table's lock must be held, and the thread
+    /// switched to releases it.
     private static func switchToNextReady() {
         let previous = currentEntry
         let idleEntry = idle.entry
@@ -579,18 +619,28 @@ enum Threads {
     private static func idleLoop() -> Never {
         while true {
             withInterruptsDisabled {
-                switchToNextReady()
+                lock.withLock {
+                    switchToNextReady()
+                }
                 arch_idle_wait()
             }
         }
     }
+
+    /// Releases the table's lock, which the switch into a thread that
+    /// hasn't run yet held. `thread_entry` calls it first.
+    fileprivate static func finishFirstSwitch() {
+        lock.release()
+    }
 }
 
 /// Where a new thread starts, on its own stack, from `thread_start` in
-/// `Boot.S`. The switch into it ran with interrupts disabled, so it
-/// enables them, as every thread runs with them on.
+/// `Boot.S`. The switch into it ran holding the table's lock, with
+/// interrupts disabled, so it releases the lock and enables them, as
+/// every thread runs with them on.
 @_cdecl("thread_entry")
 func threadEntry() -> Never {
+    Threads.finishFirstSwitch()
     arch_enable_interrupts()
     let status = Threads.runEntry()
     Threads.exit(status: status)

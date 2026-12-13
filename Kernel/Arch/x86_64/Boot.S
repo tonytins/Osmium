@@ -155,6 +155,15 @@ long_mode:
     mov     %ax, %fs
     mov     %ax, %gs
 
+    // Point the GS base (the IA32_GS_BASE MSR, 0xC0000101) at entry 0 of
+    // core_numbers, so arch_core_number reads 0, the first core's number,
+    // before any Swift runs. Loading %gs above doesn't set the base in
+    // 64-bit mode, so the MSR is written after it.
+    mov     $0xC0000101, %ecx
+    mov     $core_numbers, %eax
+    xor     %edx, %edx
+    wrmsr
+
     // __stack_top is 16-byte aligned, so after the call pushes the return
     // address, kmain sees the alignment the SysV ABI requires.
     mov     $__stack_top, %rsp
