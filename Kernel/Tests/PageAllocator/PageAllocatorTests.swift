@@ -18,10 +18,14 @@ enum Suite {
             }
             context.expect(pageAllocator.totalPages == pages, "every usable page but the records")
             context.expect(pageAllocator.recordPages == records, "one page of records per 4096 pages")
-            context.expect(pageAllocator.freePages == pages, "nothing allocated yet")
+            // The boot's heap allocations, such as the console's input
+            // queue, fit in one page of each heap size class.
+            let used = pages - pageAllocator.freePages
+            context.expect(used >= 0 && used <= 7, "only the heap's first pages allocated")
         }
         run.test("the boot's allocator hands out usable pages") { context in
             let usable = findUsableMemory(context.memory, reachable: context.reachable)
+            let freeBefore = pageAllocator.freePages
             guard let address = pageAllocator.allocate(pages: 2) else {
                 context.expect(false, "two pages")
                 return
@@ -37,7 +41,7 @@ enum Suite {
             bytes.initializeMemory(as: UInt8.self, repeating: 0xA5)
             context.expect(bytes[0] == 0xA5 && bytes[bytes.count - 1] == 0xA5, "writable")
             context.expect(pageAllocator.release(address) == .success(2), "two pages back")
-            context.expect(pageAllocator.freePages == pageAllocator.totalPages, "all free again")
+            context.expect(pageAllocator.freePages == freeBefore, "all free again")
         }
 
         // The rest use their own allocator over 64 borrowed pages: one for

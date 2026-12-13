@@ -60,6 +60,7 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write(" holding the page allocator's records\n")
 
     Threads.setUp()
+    Console.prepareInput()
     Console.write("Thread stacks ")
     Console.write(decimal: UInt(StackPool.count))
     Console.write(" of ")

@@ -8,7 +8,7 @@ it doesn't do yet. For setup and commands, see
 
 | Path | Holds |
 | --- | --- |
-| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, the readers for the device tree and PVH's `start_info`, the page allocator, the heap, the tick count, and threads |
+| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, the readers for the device tree and PVH's `start_info`, the page allocator, the heap, the tick count, threads, and the bounded queue |
 | `Kernel/Arch/<arch>/` | One architecture: `Boot.S`, `linker.ld`, `arch.mk`, `Platform.swift`, `Exceptions.swift` |
 | `Kernel/Main/` | `kmain` for the real kernel |
 | `Kernel/Testing/` | The test harness, with `kmain` for test kernels, and fixtures such as QEMU's device tree |
@@ -481,6 +481,15 @@ made before that interrupt can arrive. The `BoundedQueue` suite checks
 the order, a full queue, blocking, several takers, and adds from the
 test interrupt, counting the heap's allocations to show it allocates
 nothing there.
+
+The console keeps what arrives on the serial port in one such queue, of
+256 bytes, which `kmain` makes with `Console.prepareInput()` before
+interrupts are on. It's the boot's first heap allocation; writing to the
+console still needs no heap. `Console.received(_:)` adds a byte, and counts it in
+`Console.droppedInput` if the queue is full, and `Console.read()` blocks
+until there's a byte to take. Bytes come as sent, with no echo or line
+editing. Nothing receives from the UARTs yet, so for now only tests call
+`received`; the `ConsoleInput` suite does, from the test interrupt.
 
 The same interrupt counts each tick against the thread that was
 running, which `Threads.ticksRun(of:)` reports, a measure of the

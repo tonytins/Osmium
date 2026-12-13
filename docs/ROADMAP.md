@@ -168,7 +168,8 @@ a thread that stops reading its events as not responding, which waits for
 
 Considered. Graphics on QEMU: a framebuffer, drawing, and fonts, and the
 keyboard, PS/2 on x86_64 and virtio-input on aarch64, typed into QEMU's
-window.
+window. Much of what follows is a set of ideas to discuss when 0.4 is
+planned, not a commitment.
 [Bevel OS](https://github.com/andrisgauracs/bevel-os) (MIT, C, on an
 ESP32-S3) is the reference for the parts that aren't tied to its hardware:
 
@@ -218,6 +219,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | 0.3.3xx begins, with `GitVersion.txt` at `0.3.300`: the console's input queue, then `osmium-test` feeding input, then routing device interrupts, with x86_64's I/O APIC, then receiving on the PL011 and COM1. The console now keeps received bytes in a 256-byte `BoundedQueue`, made at boot, which `Console.read()` takes from and `Console.received(_:)` adds to, counting what it drops; a new `ConsoleInput` suite checks it from the test interrupt. By my decision, 0.4's ideas are marked as points to discuss when it's planned. |
 | 2026-12-13 | minor | Ending a thread lands, completing 0.3.2xx, scheduling. `Threads.end(_:)` ends another thread at once, ready or blocked in a sleep, a join, or a queue, records `ThreadEnd.ended`, and wakes anything joining it; it refuses the boot thread and the idle thread with `ThreadError.notEndable`, and the caller with `endingItself`, and leaves a thread that has already ended as it is. What the ended thread allocated is leaked until apps have memory of their own. A new `Ending` suite checks ending busy, sleeping, joining, queue-blocked, detached, and unstarted threads, and the refusals. |
 | 2026-12-13 | minor | A bounded queue lands. `BoundedQueue<capacity, Element>` keeps its items in place, so `add` never blocks or allocates and an interrupt handler can use it, returning false when the queue is full; `take` blocks the thread, waiting for `WaitReason.item`, until there's an item. Test kernels gain an interrupt a suite can send itself, and the heap counts its allocations. A new `BoundedQueue` suite checks the order, a full queue, blocking, several takers, and adds from that interrupt without allocating. |
 | 2026-12-13 | minor | The timer preempts threads. Each gets a time slice from the policy, one tick with `RoundRobin`, and the timer's handler switches threads last, after its end of interrupt. The heap, the console, and the thread table's readers run in critical sections, and a panic disables interrupts first. A new `Preemption` suite checks that spinning threads share the core fairly, that sleepers wake on time, that registers survive, and that the heap stays intact under three allocating threads, which it doesn't without its critical sections. The `Threads` suite stops the timer, since it checks the switches threads ask for. |

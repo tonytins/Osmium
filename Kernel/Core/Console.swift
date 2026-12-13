@@ -1,11 +1,57 @@
-/// Text output on the platform's serial port. Nothing here allocates, so
-/// it works before the heap, in a panic, and in an interrupt: write
-/// static strings and numbers piece by piece.
+/// Text on the platform's serial port. Writing allocates nothing, so it
+/// works before the heap, in a panic, and in an interrupt: write static
+/// strings and numbers piece by piece.
 ///
 /// Each call writes in a critical section, so its text comes out whole
 /// even when threads are preempted. A line made of several calls can mix
 /// with another thread's.
+///
+/// What arrives on the port is kept, byte for byte, in a queue that
+/// `read()` takes from. The UART's interrupt handler hands each byte to
+/// `received(_:)`.
 enum Console {
+    /// How many received bytes can wait to be read.
+    static let inputCapacity = 256
+
+    /// The received bytes, until a thread reads them. Made by
+    /// `prepareInput()`, since making it allocates and the interrupt
+    /// handler that adds to it mustn't.
+    nonisolated(unsafe) private static let input = BoundedQueue<256, UInt8>()
+
+    /// How many received bytes were dropped because `inputCapacity`
+    /// bytes were already waiting.
+    nonisolated(unsafe) private(set) static var droppedInput: UInt = 0
+
+    /// Makes the input queue. `kmain` calls it once the heap works, before
+    /// interrupts are on.
+    static func prepareInput() {
+        _ = input
+    }
+
+    /// Keeps `byte`, received on the serial port, for `read()`, or drops it
+    /// and counts it in `droppedInput` if `inputCapacity` bytes are
+    /// already waiting. Never blocks or allocates, so the UART's
+    /// interrupt handler can call it.
+    static func received(_ byte: UInt8) {
+        withInterruptsDisabled {
+            if !input.add(byte) {
+                droppedInput &+= 1
+            }
+        }
+    }
+
+    /// The oldest byte received and not yet read, blocking the running
+    /// thread until one arrives. Bytes come as the port sent them: no
+    /// echo, and no line editing.
+    static func read() -> UInt8 {
+        input.take()
+    }
+
+    /// How many received bytes are waiting to be read.
+    static var waitingInput: Int {
+        input.count
+    }
+
     static func write(_ byte: UInt8) {
         withInterruptsDisabled {
             writeUnlocked(byte)

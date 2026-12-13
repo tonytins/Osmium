@@ -21,6 +21,7 @@ func kmain(_ bootArgument: UInt) -> Never {
     let reachable = mapMemory(memory.ram)
     pageAllocator = PageAllocator(usable: findUsableMemory(memory, reachable: reachable))
     Threads.setUp()
+    Console.prepareInput()
     Platform.startInterrupts()
     Platform.startTimer(ticksPerSecond: Clock.ticksPerSecond)
     var run = TestRun(memory: memory, reachable: reachable)
