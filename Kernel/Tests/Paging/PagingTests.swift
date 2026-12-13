@@ -103,10 +103,7 @@ enum Suite {
 
         #if arch(x86_64)
         run.test("the local APIC is mapped") { context in
-            guard let apic = Platform.localAPIC else {
-                context.expect(false, "QEMU's CPU has an APIC above the boot map")
-                return
-            }
+            let apic = Platform.localAPIC
             context.expect(apic == 0xFEE0_0000, "at the usual address")
             // The version register, at offset 0x30, has the version in
             // bits 7:0: 0x10 to 0x15 for an APIC built into the CPU (Intel

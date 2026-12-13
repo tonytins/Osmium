@@ -115,6 +115,16 @@ static inline size_t fixture_scratch_size(void) {
 }
 
 #if defined(__aarch64__)
+// Unmasks IRQs (PSTATE.I, through DAIFClr bit 1).
+static inline void arch_enable_interrupts(void) {
+    __asm__ volatile("msr daifclr, #2" : : : "memory");
+}
+
+// Waits for an interrupt, or returns at once if one is already pending.
+static inline void arch_wait_for_interrupt(void) {
+    __asm__ volatile("wfi" : : : "memory");
+}
+
 uint64_t arch_current_el(void);
 uint64_t arch_system_control(void);
 void arch_psci_system_off(void);
@@ -123,6 +133,16 @@ _Noreturn void arch_halt(void);
 #endif
 
 #if defined(__x86_64__)
+// Sets RFLAGS.IF, so interrupts are delivered.
+static inline void arch_enable_interrupts(void) {
+    __asm__ volatile("sti" : : : "memory");
+}
+
+// Waits for an interrupt. Interrupts must be enabled, or it never returns.
+static inline void arch_wait_for_interrupt(void) {
+    __asm__ volatile("hlt" : : : "memory");
+}
+
 // x86 I/O port access, which has its own instructions and address space.
 static inline uint8_t port_read8(uint16_t port) {
     uint8_t value;

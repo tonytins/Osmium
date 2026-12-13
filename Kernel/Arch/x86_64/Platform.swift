@@ -13,15 +13,12 @@ enum Platform {
     /// each GiB up to here.
     static let memoryLimit: UInt = 0x4_0000_0000
 
-    /// The local APIC's registers, mapped uncached, or nil if the CPU has
-    /// no APIC or its registers are inside the boot map, which maps them
-    /// as cached memory.
-    nonisolated(unsafe) private(set) static var localAPIC: UInt?
+    /// The local APIC's registers, mapped uncached. `start` sets it.
+    nonisolated(unsafe) private(set) static var localAPIC: UInt = 0
 
     /// Reads the RAM from PVH's start_info, whose address QEMU passed in
-    /// ebx. There's no CPU state left to check: Boot.S stops before Swift
-    /// if the CPU has no long mode, and the kernel can't reach this point
-    /// any other way.
+    /// ebx, and maps the local APIC, which interrupts need. Boot.S has
+    /// already stopped if the CPU has no long mode.
     ///
     /// The first 1 MiB is reserved as well. The PC keeps the real-mode
     /// interrupt table, the BIOS data area, and the EBDA there, which the
@@ -36,20 +33,27 @@ enum Platform {
     }
 
     /// Maps the 2 MiB page holding the local APIC's registers, uncached,
-    /// and returns their address. CPUID leaf 1's EDX bit 9 says there's an
-    /// APIC, and the IA32_APIC_BASE MSR (0x1B) has its base in bits 51:12
-    /// (Intel SDM Vol. 3A, section 11.4.4).
-    private static func mapLocalAPIC() -> UInt? {
+    /// and returns their address, or panics saying why it can't. CPUID
+    /// leaf 1's EDX bit 9 says there's an APIC, and the IA32_APIC_BASE MSR
+    /// (0x1B) has its base in bits 51:12 (Intel SDM Vol. 3A, section
+    /// 11.4.4).
+    private static func mapLocalAPIC() -> UInt {
         guard cpuid_edx(1) & (1 << 9) != 0 else {
-            return nil
+            panic("This CPU has no local APIC, which Osmium needs for interrupts.")
         }
         let base = UInt(msr_read(0x1B) & 0x000F_FFFF_FFFF_F000)
+        // The boot map maps its first 1 GiB as cached memory, which device
+        // registers can't be.
         guard base >= mappedMemory.upperBound, base < memoryLimit else {
-            return nil
+            panic("The local APIC's registers are inside the boot map or past the page tables' limit.") {
+                Console.write("  at ")
+                Console.write(hex: base)
+                Console.write("\n")
+            }
         }
         let page = base & ~(largePageSize - 1)
         guard map(page, flags: uncachedPage) else {
-            return nil
+            panic("The page table pool ran out before the local APIC was mapped.")
         }
         arch_page_tables_changed()
         return base

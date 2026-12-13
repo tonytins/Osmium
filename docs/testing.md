@@ -28,7 +28,7 @@ PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStack: panicked as expected (Data abort)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS BootMemory: 9 of 9 tests passed
-PASS DeviceTree: 28 of 28 tests passed
+PASS DeviceTree: 31 of 31 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS FragmentedMemory: panicked as expected (The usable memory splits into more than 16 ranges.)
@@ -41,6 +41,7 @@ PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS SwiftTypes: 4 of 4 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
+PASS UnexpectedInterrupt: panicked as expected (Unexpected interrupt)
 ```
 
 A failing suite shows what failed and the kernel's whole serial output:

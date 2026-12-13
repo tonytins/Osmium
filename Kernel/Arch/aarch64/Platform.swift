@@ -24,18 +24,26 @@ enum Platform {
     static let deviceMemory: Range<UInt> = 0..<0x4000_0000
 
     /// Checks the kernel runs at EL1, which it assumes throughout, then
-    /// reads the memory, what's reserved, and the console's UART from the
-    /// device tree whose address QEMU passed in x0. The tree must be in the
-    /// RAM the boot map covers, and the UART in its device memory.
+    /// reads the memory, what's reserved, the console's UART, and the GIC
+    /// from the device tree whose address QEMU passed in x0. The tree must
+    /// be in the RAM the boot map covers, and the UART and the GIC in its
+    /// device memory.
     static func start(bootArgument: UInt) -> BootMemory {
         guard arch_current_el() == 1 else {
             panic("Osmium must start at EL1. Boot QEMU without virtualization=on or secure=on.")
         }
         let machine = describeMachine(
             deviceTreeAt: bootArgument,
-            MachineRequirements(console: "arm,pl011", readable: mappedMemory, devices: deviceMemory),
+            MachineRequirements(
+                console: "arm,pl011",
+                interruptController: "arm,cortex-a15-gic",
+                readable: mappedMemory,
+                devices: deviceMemory,
+            ),
         )
         uartAddress = machine.consoleAddress
+        GIC.distributor = machine.interruptController.first.start
+        GIC.cpuInterface = machine.interruptController.second.start
         return machine.memory
     }
 

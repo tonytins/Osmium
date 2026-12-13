@@ -200,6 +200,25 @@ long_mode:
     add     $16, %rax
     add     $16, %rdi
     loop    1b
+
+    // Entries 32 to 255, the interrupts, the same way but without IST:
+    // an interrupt returns to the code it interrupted, so it runs on that
+    // code's stack, and an interrupt gate masks interrupts until iretq so
+    // they don't nest.
+    mov     $interrupt_stubs, %rax
+    mov     $224, %ecx
+1:  mov     %rax, %rdx
+    mov     %dx, (%rdi)
+    movw    $0x08, 2(%rdi)
+    movw    $0x8E00, 4(%rdi)
+    shr     $16, %rdx
+    mov     %dx, 6(%rdi)
+    shr     $16, %rdx
+    mov     %edx, 8(%rdi)
+    movl    $0, 12(%rdi)
+    add     $16, %rax
+    add     $16, %rdi
+    loop    1b
     lidt    idt_pointer
 
     mov     %ebp, %edi              // start_info's address, zero-extended
@@ -271,6 +290,55 @@ exception_common:
     call    arch_exception          // never returns
     jmp     arch_halt
 
+// One 16-byte stub per interrupt vector from 32 to 255, so the stub for
+// vector n is at interrupt_stubs + 16 * (n - 32). Each pushes its vector.
+    .balign 16
+interrupt_stubs:
+    .irp    high, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    .irp    low, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    .balign 16
+    pushq   $(\high * 16 + \low)
+    jmp     interrupt_common
+    .endr
+    .endr
+
+// The stack holds the vector, then the CPU's frame. Save every register
+// the SysV ABI lets arch_interrupt change: the nine caller-saved
+// general-purpose registers, and the x87 and SSE state with fxsave, since
+// every XMM register is caller-saved and Swift copies through them. In
+// 64-bit mode the CPU aligns the stack to 16 bytes before pushing its
+// five-word frame, so after the vector and nine registers, 520 more bytes
+// leave fxsave's 512-byte area 16-byte aligned, and the call aligned.
+    .equ    FXSAVE_SPACE, 520
+interrupt_common:
+    push    %rax
+    push    %rcx
+    push    %rdx
+    push    %rsi
+    push    %rdi
+    push    %r8
+    push    %r9
+    push    %r10
+    push    %r11
+    sub     $FXSAVE_SPACE, %rsp
+    fxsave  (%rsp)
+    cld                             // the ABI expects the direction flag clear
+    mov     FXSAVE_SPACE + 9 * 8(%rsp), %rdi
+    call    arch_interrupt
+    fxrstor (%rsp)
+    add     $FXSAVE_SPACE, %rsp
+    pop     %r11
+    pop     %r10
+    pop     %r9
+    pop     %r8
+    pop     %rdi
+    pop     %rsi
+    pop     %rdx
+    pop     %rcx
+    pop     %rax
+    add     $8, %rsp                // the vector
+    iretq
+
 // void arch_page_tables_changed(void): reload CR3, which flushes the
 // paging-structure caches, so entries Swift added are used. A not-present
 // entry is never cached in the TLB (Intel SDM Vol. 3A, section 4.10.2.3),
@@ -323,7 +391,7 @@ gdt_pointer:
     .long   gdt
 
 idt_pointer:
-    .word   32 * 16 - 1
+    .word   256 * 16 - 1
     .quad   idt
 
     .section .bss
@@ -350,7 +418,7 @@ page_table_pool:
     .skip   15 * 4096
 page_table_pool_end:
 idt:
-    .skip   32 * 16
+    .skip   256 * 16
     .balign 16
 tss:
     .skip   TSS_SIZE

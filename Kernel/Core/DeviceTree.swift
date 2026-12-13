@@ -252,54 +252,118 @@ struct DeviceTree {
             throw .consoleNotOnRoot
         }
 
-        var cells = Cells()
-        var found = false
-        var inNode = false
+        guard let (node, cells) = try rootChild(where: { node in equals(node.name, nodeName) }) else {
+            throw .consoleNotFound
+        }
+        guard let reg = node.reg, let device = try Self.device(reg: reg, cells, compatible: node.compatible) else {
+            throw .consoleHasNoAddress
+        }
+        return device
+    }
+
+    /// The interrupt controller the root's `interrupt-parent` names
+    /// (section 2.4), which every device without one of its own uses.
+    ///
+    /// It has to be a child of the root, which is where QEMU puts its GIC,
+    /// with at least two register ranges, as a GICv2's distributor and CPU
+    /// interface are.
+    func interruptController() throws(DeviceTreeError) -> Device {
+        guard let phandle = try rootInterruptParent() else {
+            throw .noInterruptParent
+        }
+        guard let (node, cells) = try rootChild(where: { node in node.phandle == phandle }) else {
+            throw .interruptControllerNotFound
+        }
+        guard let reg = node.reg, let device = try Self.device(reg: reg, cells, compatible: node.compatible),
+              device.secondRegisters != nil else {
+            throw .interruptControllerHasNoAddress
+        }
+        return device
+    }
+
+    /// The root's `interrupt-parent` phandle, if it has one.
+    private func rootInterruptParent() throws(DeviceTreeError) -> UInt32? {
+        var phandle: UInt32?
+        try walk { (event: Event, depth: Int) throws(DeviceTreeError) in
+            if case .property(let name, let value) = event, depth == 0, equals(name, "interrupt-parent") {
+                phandle = try Self.cell(value)
+            }
+        }
+        return phandle
+    }
+
+    /// What `rootChild(where:)` passes on about a child of the root.
+    private struct Node {
+        var name = UnsafeRawBufferPointer(start: nil, count: 0)
         var reg: UnsafeRawBufferPointer?
         var compatible = UnsafeRawBufferPointer(start: nil, count: 0)
+        var phandle: UInt32?
+    }
+
+    /// The first child of the root that `matches` accepts, and the root's
+    /// cells, which its `reg` uses, or nil if none does.
+    private func rootChild(where matches: (Node) -> Bool) throws(DeviceTreeError) -> (Node, Cells)? {
+        var cells = Cells()
+        var current = Node()
+        var found: Node?
 
         try walk { (event: Event, depth: Int) throws(DeviceTreeError) in
             switch event {
             case .property(let name, let value) where depth == 0:
                 try cells.read(name, value)
             case .beginNode(let name) where depth == 1:
-                inNode = !found && equals(name, nodeName)
-                found = found || inNode
-            case .property(let name, let value) where depth == 1 && inNode:
+                current = Node(name: name)
+            case .property(let name, let value) where depth == 1 && found == nil:
                 if equals(name, "reg") {
-                    reg = value
+                    current.reg = value
                 } else if equals(name, "compatible") {
-                    compatible = value
+                    current.compatible = value
+                } else if equals(name, "phandle") {
+                    current.phandle = try Self.cell(value)
                 }
             case .endNode where depth == 1:
-                inNode = false
+                if found == nil, matches(current) {
+                    found = current
+                }
             default:
                 break
             }
         }
 
-        guard found else {
-            throw .consoleNotFound
+        guard let found else {
+            return nil
         }
-        guard let reg else {
-            throw .consoleHasNoAddress
-        }
+        return (found, cells)
+    }
+
+    /// A device from its `reg` and `compatible` values, or nil if `reg`
+    /// holds no range.
+    private static func device(
+        reg: UnsafeRawBufferPointer,
+        _ cells: Cells,
+        compatible: UnsafeRawBufferPointer,
+    ) throws(DeviceTreeError) -> Device? {
         var first: MemoryRange?
-        try Self.forEachRange(in: reg, cells) { (range: MemoryRange) throws(DeviceTreeError) in
+        var second: MemoryRange?
+        try forEachRange(in: reg, cells) { (range: MemoryRange) throws(DeviceTreeError) in
             if first == nil {
                 first = range
+            } else if second == nil {
+                second = range
             }
         }
         guard let first else {
-            throw .consoleHasNoAddress
+            return nil
         }
-        return Device(address: first.start, size: first.size, compatible: compatible)
+        return Device(address: first.start, size: first.size, secondRegisters: second, compatible: compatible)
     }
 
-    /// A device's first register range, and its `compatible` list.
+    /// A device's first two register ranges, and its `compatible` list.
     struct Device {
         let address: UInt
         let size: UInt
+        /// The second range in its `reg`, if it has one.
+        let secondRegisters: MemoryRange?
         fileprivate let compatible: UnsafeRawBufferPointer
 
         /// Whether `name` is one of the strings in the device's
@@ -527,6 +591,11 @@ enum DeviceTreeError: Error, Equatable {
     case tooManyReservations
     case outOfReach
     case consoleOutOfReach
+    case noInterruptParent
+    case interruptControllerNotFound
+    case interruptControllerHasNoAddress
+    case interruptControllerNotCompatible
+    case interruptControllerOutOfReach
 
     var message: StaticString {
         switch self {
@@ -551,6 +620,11 @@ enum DeviceTreeError: Error, Equatable {
         case .tooManyReservations: "It reserves more than 16 ranges, counting itself."
         case .outOfReach: "It isn't inside the memory the kernel maps at boot."
         case .consoleOutOfReach: "The console's registers aren't inside the device memory the kernel maps at boot."
+        case .noInterruptParent: "The root has no interrupt-parent, so there's no interrupt controller."
+        case .interruptControllerNotFound: "No child of the root matches the root's interrupt-parent."
+        case .interruptControllerHasNoAddress: "The interrupt controller's reg doesn't have two ranges, for a GICv2's distributor and CPU interface."
+        case .interruptControllerNotCompatible: "The interrupt controller isn't a GICv2, the only one Osmium has a driver for."
+        case .interruptControllerOutOfReach: "The interrupt controller's registers aren't inside the device memory the kernel maps at boot."
         }
     }
 }
@@ -560,20 +634,27 @@ struct MachineDescription {
     let memory: BootMemory
     /// The console's register address.
     let consoleAddress: UInt
+    /// The interrupt controller's first two register ranges: a GICv2's
+    /// distributor and CPU interface.
+    let interruptController: (first: MemoryRange, second: MemoryRange)
 }
 
 /// What the boot needs from a device tree, and where the kernel can reach.
 struct MachineRequirements {
     /// The `compatible` string of the only UART the kernel can drive.
     let console: StaticString
+    /// The `compatible` string of the only interrupt controller the kernel
+    /// can drive.
+    let interruptController: StaticString
     /// The memory the kernel can read the tree from.
     let readable: Range<UInt>
-    /// The device memory the console's registers must be inside.
+    /// The device memory the console's and the interrupt controller's
+    /// registers must be inside.
     let devices: Range<UInt>
 }
 
-/// Reads the memory, what's reserved, and the console from the device tree
-/// at `address`.
+/// Reads the memory, what's reserved, the console, and the interrupt
+/// controller from the device tree at `address`.
 func readMachine(deviceTreeAt address: UInt, _ requirements: MachineRequirements) throws(DeviceTreeError) -> MachineDescription {
     let tree = try DeviceTree(address: address, readable: requirements.readable)
     let console = try tree.console()
@@ -583,8 +664,18 @@ func readMachine(deviceTreeAt address: UInt, _ requirements: MachineRequirements
     guard console.size > 0, DeviceTree.fits(console.address, count: console.size, in: requirements.devices) else {
         throw .consoleOutOfReach
     }
+    let controller = try tree.interruptController()
+    guard controller.isCompatible(with: requirements.interruptController) else {
+        throw .interruptControllerNotCompatible
+    }
+    let first = MemoryRange(start: controller.address, size: controller.size)
+    guard let second = controller.secondRegisters,
+          DeviceTree.fits(first.start, count: first.size, in: requirements.devices),
+          DeviceTree.fits(second.start, count: second.size, in: requirements.devices) else {
+        throw .interruptControllerOutOfReach
+    }
     let memory = BootMemory(ram: try tree.memory(), reserved: try tree.reservations())
-    return MachineDescription(memory: memory, consoleAddress: console.address)
+    return MachineDescription(memory: memory, consoleAddress: console.address, interruptController: (first, second))
 }
 
 /// Reads the machine as `readMachine` does, and panics, saying why, if it

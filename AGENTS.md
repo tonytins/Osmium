@@ -65,9 +65,10 @@ suite doesn't show that the real kernel still boots.
 - The heap (`Kernel/Core/Heap.swift`) gives the kernel classes, `Array`,
   `String`, `Dictionary`, and string interpolation. Never allocate in code
   that runs before `kmain` sets up `pageAllocator` (`Platform.start`, the
-  boot readers, the page allocator, and the heap itself), or during a
-  panic or an exception (`panic`, `Console`, `arch_exception`): the heap
-  may be what broke. Use structs, `StaticString`, `InlineArray`, and the
+  boot readers, the page allocator, and the heap itself), during a panic
+  or an exception (`panic`, `Console`, `arch_exception`), where the heap
+  may be what broke, or in an interrupt handler (`arch_interrupt`), which
+  may have interrupted the heap. Use structs, `StaticString`, `InlineArray`, and the
   `Console.write` overloads there, as before.
 - The linker drops unused runtime code (`-function-sections` with
   `--gc-sections`), and links only the Unicode tables a kernel uses. Using

@@ -56,7 +56,7 @@ enum Suite {
             let virt = fixture_virt_dtb_address()
             // QEMU's PL011 is 4 KiB at 0x09000000.
             let requirements = { (devices: Range<UInt>) in
-                MachineRequirements(console: "arm,pl011", readable: everything, devices: devices)
+                MachineRequirements(console: "arm,pl011", interruptController: "arm,cortex-a15-gic", readable: everything, devices: devices)
             }
             context.expect(
                 machineError(virt, requirements(0..<0x0900_0000)) == .consoleOutOfReach,
@@ -68,7 +68,7 @@ enum Suite {
             )
             context.expect(machineError(virt, requirements(0..<0x0900_1000)) == nil, "the console just fits")
             context.expect(
-                machineError(virt, MachineRequirements(console: "ns16550a", readable: everything, devices: everything))
+                machineError(virt, MachineRequirements(console: "ns16550a", interruptController: "arm,cortex-a15-gic", readable: everything, devices: everything))
                     == .consoleNotCompatible,
                 "a UART the kernel can't drive",
             )
@@ -170,6 +170,71 @@ enum Suite {
             let empty = changedStdoutPath("")
             context.expect(error(reading: empty) == .consoleNotFound, "an empty path")
         }
+        run.test("finds the interrupt controller the root names") { context in
+            guard let controller = try? DeviceTree(fixture()).interruptController() else {
+                context.expect(false, "the fixture reads")
+                return
+            }
+            // QEMU's GICv2: the distributor, then the CPU interface.
+            context.expect(controller.address == 0x0800_0000, "the distributor's address")
+            context.expect(controller.size == 0x1_0000, "the distributor's register size")
+            context.expect(
+                controller.secondRegisters == MemoryRange(start: 0x0801_0000, size: 0x1_0000),
+                "the CPU interface's registers",
+            )
+            context.expect(controller.isCompatible(with: "arm,cortex-a15-gic"), "a GICv2")
+        }
+        run.test("refuses an interrupt controller it can't find") { context in
+            context.expect(
+                error(interruptControllerOf: fixture(.reserved)) == .noInterruptParent,
+                "a tree with no interrupt-parent",
+            )
+            let unknown = changedFixture { bytes in
+                put32(bytes, at: valueOffset(node: "", property: "interrupt-parent")!, 0x8099)
+            }
+            context.expect(
+                error(interruptControllerOf: unknown) == .interruptControllerNotFound,
+                "a phandle no node has",
+            )
+            // 0x8003 is the GIC's v2m frame, a child of the GIC rather than
+            // of the root.
+            let deeper = changedFixture { bytes in
+                put32(bytes, at: valueOffset(node: "", property: "interrupt-parent")!, 0x8003)
+            }
+            context.expect(
+                error(interruptControllerOf: deeper) == .interruptControllerNotFound,
+                "a node below the root's children",
+            )
+            // Give the GIC's second range a size of zero, which the reader
+            // leaves out: two cells of address and two of size, so its
+            // size's low cell is the last of eight.
+            let oneRange = changedFixture { bytes in
+                put32(bytes, at: valueOffset(node: "intc@8000000", property: "reg")! + 28, 0)
+            }
+            context.expect(
+                error(interruptControllerOf: oneRange) == .interruptControllerHasNoAddress,
+                "one register range",
+            )
+        }
+        run.test("refuses an interrupt controller it can't drive or reach") { context in
+            let virt = fixture_virt_dtb_address()
+            let requirements = { (controller: StaticString, devices: Range<UInt>) in
+                MachineRequirements(console: "arm,pl011", interruptController: controller, readable: everything, devices: devices)
+            }
+            context.expect(
+                machineError(virt, requirements("arm,gic-v3", everything)) == .interruptControllerNotCompatible,
+                "a GICv3",
+            )
+            context.expect(
+                machineError(virt, requirements("arm,cortex-a15-gic", 0x0800_1000..<0x0900_1000))
+                    == .interruptControllerOutOfReach,
+                "the distributor starts below device memory",
+            )
+            context.expect(
+                machineError(virt, requirements("arm,cortex-a15-gic", 0x0800_0000..<0x0900_1000)) == nil,
+                "both ranges just fit",
+            )
+        }
         run.test("ignores options after the console's path") { context in
             let tree = changedFixture { bytes in
                 // Make room for options: rename the UART one character
@@ -258,6 +323,15 @@ enum Suite {
             let tree = try DeviceTree(bytes)
             _ = try tree.memory()
             _ = try tree.console()
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    private static func error(interruptControllerOf bytes: UnsafeRawBufferPointer) -> DeviceTreeError? {
+        do throws(DeviceTreeError) {
+            _ = try DeviceTree(bytes).interruptController()
             return nil
         } catch {
             return error

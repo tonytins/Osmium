@@ -164,6 +164,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | 0.2.4xx begins, with `GitVersion.txt` at `0.2.400`: interrupt controllers and returning from an interrupt, then timer ticks at 100 Hz, then uptime and `sleep`. Interrupts are now on during boot and in every suite: aarch64 reads its GICv2 from the device tree, x86_64 masks the legacy PICs and turns on its local APIC, and an unexpected interrupt panics, which a new `UnexpectedInterrupt` suite checks. |
 | 2026-12-12 | minor | Guard pages land, completing 0.2.3xx: each `Boot.S` maps the kernel's first 4 MiB in 4 KiB pages and leaves a guard page under the stack and the exception stack unmapped, so an overflow panics with `Stack overflow.`, which a new `StackOverflow` suite checks. |
 | 2026-12-12 | minor | x86_64 gives every exception its own stack through the TSS's interrupt stack table, so a fault with a bad stack pointer is reported instead of ending in a triple fault. A new `BadStack` suite checks it on both architectures. |
 | 2026-12-12 | minor | Both architectures map all the RAM the boot loader reports, beyond the boot map, in 2 MiB pages or 1 GiB blocks, from a fixed pool of page tables: up to 16 GiB on x86_64 and 512 GiB on aarch64. x86_64 maps its local APIC uncached. A suite can boot with its own QEMU flags. |

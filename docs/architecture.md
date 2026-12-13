@@ -91,9 +91,9 @@ at `0x40000000` puts the device tree's address in `x0`, zeroes `x1` to
 7. `kmain` runs with the device tree's address. It prints the banner, then
    `Platform.start(bootArgument:)` panics unless the CPU is at EL1, which
    it isn't if QEMU emulates EL2 (`virtualization=on`), and reads the
-   device tree. The tree must be inside the RAM the boot map covers and
-   the console's UART inside its device memory, or the boot stops with
-   `Can't read the device tree.` and the reason.
+   device tree. The tree must be inside the RAM the boot map covers, and
+   the console's UART and the GIC inside its device memory, or the boot
+   stops with `Can't read the device tree.` and the reason.
 
 The device tree reader in `Kernel/Core/DeviceTree.swift` checks the header,
 accepts format version 17, and checks every offset and length before
@@ -110,6 +110,11 @@ reading it. From the tree it takes:
   a full path to a child of the root and compatible with `arm,pl011`.
   Output moves to that UART's address once it's read. Until then, it uses
   `0x09000000`, where `virt` puts it, so an earlier panic is still seen.
+- **The interrupt controller**: the node whose `phandle` matches the root's
+  `interrupt-parent`, which must be a child of the root, compatible with
+  `arm,cortex-a15-gic` (a GICv2), and have two register ranges: the
+  distributor at `0x08000000` and the CPU interface at `0x08010000` on
+  `virt`.
 
 Anything it can't read, or can't read safely, such as an alias in
 `stdout-path` or a newer incompatible format, stops the kernel with
@@ -138,7 +143,8 @@ paging off and no stack. SeaBIOS runs first; with `-display none`, as
 4. A 64-bit GDT is loaded, and a far jump starts 64-bit code.
 5. The TSS's interrupt stack table entry 1 is set to the exception stack,
    `ltr` loads the TSS, and the IDT's 32 exception entries are filled in,
-   each using that entry. Then `kmain` runs with
+   each using that entry. Entries 32 to 255, the interrupts, run on the
+   interrupted code's stack. Then `kmain` runs with
    `start_info`'s address. After the banner,
    `Platform.start(bootArgument:)` reads the memory map from it.
 
@@ -159,7 +165,7 @@ Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)
 Reserved 0x0000000000001580 to 0x00000000000015b8 (1 KiB): PVH start_info
 Reserved 0x00000000000015c8 to 0x00000000000016a0 (1 KiB): PVH memory map
 Reserved 0x0000000000000000 to 0x0000000000100000 (1 MiB): first 1 MiB, for the BIOS
-Usable 0x000000000012e000 to 0x0000000007fdf000 (129732 KiB)
+Usable 0x0000000000130000 to 0x0000000007fdf000 (129724 KiB)
 ```
 
 With more than about 2 GiB, `q35` puts the rest above 4 GiB, as a third
@@ -190,7 +196,7 @@ The kernel prints all three at boot. On aarch64 with 128 MiB:
 Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
 Reserved 0x0000000044000000 to 0x0000000044100000 (1 MiB): device tree
 Usable 0x0000000040000000 to 0x0000000040080000 (512 KiB)
-Usable 0x00000000400a5000 to 0x0000000044000000 (64876 KiB)
+Usable 0x00000000400a6000 to 0x0000000044000000 (64872 KiB)
 Usable 0x0000000044100000 to 0x0000000048000000 (63 MiB)
 ```
 
@@ -208,7 +214,7 @@ than losing some of it.
 | Exception stack | 16 KiB, after the stack and a 4 KiB guard page | 16 KiB, after the stack and a 4 KiB guard page |
 | Boot map | 16 KiB in `.bss`: devices, and 1 GiB of RAM, its first 4 MiB in 4 KiB pages | 20 KiB in `.bss`: the first 1 GiB, its first 4 MiB in 4 KiB pages |
 | Page table pool | 4 level 2 tables, 16 KiB | 15 page directories, 60 KiB |
-| Image size, with stacks | 148 KiB | 184 KiB |
+| Image size, with stacks | 152 KiB | 192 KiB |
 
 The kernel must end within the first 4 MiB of RAM, which `linker.ld`
 checks, since that's what the boot map maps in 4 KiB pages.
@@ -271,7 +277,7 @@ out runs of whole pages:
 - Pages aren't cleared when they're handed out.
 
 ```
-Pages 32466 free (129864 KiB), 9 holding the page allocator's records
+Pages 32465 free (129860 KiB), 9 holding the page allocator's records
 ```
 
 Test kernels set up the same allocator before their suite runs.
@@ -305,7 +311,7 @@ kernel using `String` is about 750 KiB larger. `Dictionary` and `Set` seed
 their hashing from `arc4random_buf`, which `Kernel/Runtime/Runtime.c`
 provides with a fixed sequence, so a `Dictionary`'s order is the same on
 every run. Neither allocator is safe to call from two cores or from an
-interrupt handler, which Osmium doesn't have yet.
+interrupt handler, so interrupt handlers never allocate.
 
 ## Exceptions and panics
 
@@ -323,23 +329,54 @@ exception and panics with its address:
 
 Neither architecture touches the stack that faulted. On aarch64 the
 handler moves to the exception stack before using any stack. On x86_64
-the CPU pushes its exception frame first, so every IDT entry names
-interrupt stack table entry 1, which makes the CPU move to the exception
+the CPU pushes its exception frame first, so every exception's IDT entry
+names interrupt stack table entry 1, which makes the CPU move to the exception
 stack before pushing. A fault with a bad stack pointer is reported like
 any other, as the `BadStack` suite checks, instead of faulting again
-while the frame is pushed.
+while the frame is pushed. Every exception starts over at the top of the
+exception stack, which is safe only because no exception returns.
+Interrupts, which do return, run on the interrupted code's stack instead.
 
 Under each stack is a 4 KiB guard page the boot map leaves out. Running
 off the end of a stack faults there, and the handler reports
 `KERNEL PANIC: Stack overflow.` instead of a page fault or data abort,
-as the `StackOverflow` suite checks. Every exception starts over at the top of the
-exception stack, which is safe only because none returns.
+as the `StackOverflow` suite checks.
 
 A panic that starts while another is being written halts without writing,
 so a console that faults can't loop forever. In a test kernel, a panic
 stops QEMU instead of halting.
 
 [development.md](development.md#reading-a-panic) shows how to read one.
+
+## Interrupts
+
+`kmain` calls `Platform.startInterrupts()` once the page allocator is set
+up, and test kernels do the same before their suite runs, so every suite
+runs with interrupts on.
+
+- **aarch64**: the GICv2 the device tree names. Every interrupt is
+  disabled and cleared and given the same priority, then the distributor
+  and the CPU interface are turned on, and `PSTATE.I` is cleared.
+- **x86_64**: SeaBIOS leaves the legacy 8259 PICs sending their timer on
+  vector 8, where the CPU's double fault is, so they're moved to vectors 32
+  to 47 and masked, and the local APIC's LINT0 pin, which carries them, is
+  masked too. The local APIC is turned on with spurious vector 255, and
+  `sti` enables interrupts.
+
+Each architecture sends every interrupt to `arch_interrupt` in its
+`Interrupts.swift`, on the stack of the code it interrupted, with
+interrupts masked so they don't nest. Unlike an exception, an interrupt
+returns, so the entry code in `Boot.S` saves every register a Swift
+function may change, including the SIMD registers, which Swift copies
+through: x0 to x18, x29, x30, all of v0 to v31, FPSR, FPCR, `ELR_EL1`, and
+`SPSR_EL1` on aarch64, and the nine caller-saved registers and the
+`fxsave` state on x86_64. The return is `eret` or `iretq`.
+
+Nothing is expected yet, so every interrupt panics with
+`KERNEL PANIC: Unexpected interrupt` and its GIC interrupt ID or vector,
+as the `UnexpectedInterrupt` suite checks by sending the core one, except
+spurious interrupts, which both controllers send by design and which are
+ignored: GIC IDs 1020 to 1023, and vector 255.
 
 ## Current limits
 
@@ -352,20 +389,24 @@ stops QEMU instead of halting.
   frame is larger than 4 KiB can step over the guard page and write
   below it unnoticed. An overflow of the exception stack during a panic
   halts without a message, like any panic during a panic.
-- **No interrupts, timers, or second core.** Interrupts stay masked, and
-  only the first core runs.
+- **No timers or second core.** Interrupts are on, but nothing sends one
+  yet, and only the first core runs.
 - **QEMU only.** The power-off methods, x86_64's COM1, and the load
   addresses are QEMU's `virt` and `q35` machines. Nothing has run on real
   hardware, and there's no ACPI parsing.
-- **No allocation before the page allocator or during a panic.** Code that
-  runs before `kmain` sets up `pageAllocator`, and the panic and exception
-  paths, use structs, `StaticString`, and `InlineArray` only.
+- **No allocation before the page allocator, during a panic, or in an
+  interrupt.** Code that runs before `kmain` sets up `pageAllocator`, the
+  panic and exception paths, and interrupt handlers use structs,
+  `StaticString`, and `InlineArray` only.
 - **Hashing isn't seeded randomly.** `arc4random_buf` returns the same
   bytes every boot, so `Dictionary` and `Set` are open to hash flooding if
   they ever hold untrusted input.
 - **The device tree reader reads little.** It takes the memory, the
-  reservations, and the console. The console must be a PL011 that's a child
-  of the root, named by a full path, and `/reserved-memory` can't use
-  `ranges` to translate addresses.
+  reservations, the console, and the interrupt controller. The console
+  must be a PL011 that's a child of the root, named by a full path, the
+  interrupt controller a GICv2 that's a child of the root, and
+  `/reserved-memory` can't use `ranges` to translate addresses.
+- **GICv2 only on aarch64.** QEMU's `virt` uses one by default; with
+  `gic-version=3` the boot stops with `Can't read the device tree.`
 - **aarch64 PSCI** is called through `hvc`, which is right for `virt`
   without EL2 or EL3; other setups need `smc`.

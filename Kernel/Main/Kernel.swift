@@ -59,6 +59,8 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write(decimal: UInt(pageAllocator.recordPages))
     Console.write(" holding the page allocator's records\n")
 
+    Platform.startInterrupts()
+
     Console.write("Nothing left to do. Powering off.\n")
     Platform.powerOff()
 }

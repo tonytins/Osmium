@@ -14,7 +14,8 @@ with the faulting address. Kernel test suites boot in QEMU and report their
 results, and CI runs them on every push and pull request.
 
 The kernel maps all its RAM and has a heap, so it can use classes, `Array`,
-and `String`, but no interrupts or second core yet. See
+and `String`. Interrupts are on and an unexpected one panics, but there's
+no timer or second core yet. See
 [Current limits](docs/architecture.md#current-limits), and the
 [roadmap](docs/ROADMAP.md) for what's next.
 
@@ -34,13 +35,13 @@ swift test                 # host tool tests
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on aarch64 (QEMU virt)
-Kernel image 0x0000000040080000 to 0x00000000400a5000 (148 KiB)
+Kernel image 0x0000000040080000 to 0x00000000400a6000 (152 KiB)
 Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
 Reserved 0x0000000044000000 to 0x0000000044100000 (1 MiB): device tree
 Usable 0x0000000040000000 to 0x0000000040080000 (512 KiB)
-Usable 0x00000000400a5000 to 0x0000000044000000 (64876 KiB)
+Usable 0x00000000400a6000 to 0x0000000044000000 (64872 KiB)
 Usable 0x0000000044100000 to 0x0000000048000000 (63 MiB)
-Pages 32466 free (129864 KiB), 9 holding the page allocator's records
+Pages 32465 free (129860 KiB), 9 holding the page allocator's records
 Nothing left to do. Powering off.
 ```
 
@@ -53,7 +54,7 @@ PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStack: panicked as expected (Data abort)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS BootMemory: 9 of 9 tests passed
-PASS DeviceTree: 28 of 28 tests passed
+PASS DeviceTree: 31 of 31 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS FragmentedMemory: panicked as expected (The usable memory splits into more than 16 ranges.)
@@ -66,6 +67,7 @@ PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS SwiftTypes: 4 of 4 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
+PASS UnexpectedInterrupt: panicked as expected (Unexpected interrupt)
 ```
 
 `SUITES=Formatting` runs some of them, and

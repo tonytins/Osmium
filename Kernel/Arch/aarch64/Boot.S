@@ -234,16 +234,21 @@ park:
     .text
 
 // The exception vector table: 16 entries of 128 bytes, 2 KiB aligned (Arm
-// ARM D1.10.2). Each entry passes its index to exception_common, which
-// moves to the exception stack and hands the syndrome registers to
-// arch_exception in Exceptions.swift. Nothing returns from there, so no
-// registers are saved.
+// ARM D1.10.2). Entry 5, an IRQ while the kernel runs on SP_EL1, goes to
+// interrupt_entry, which returns. Every other entry passes its index to
+// exception_common, which moves to the exception stack and hands the
+// syndrome registers to arch_exception in Exceptions.swift. Nothing
+// returns from there, so no registers are saved.
     .balign 2048
 exception_vectors:
     .irp    index, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
     .balign 128
+    .if     \index == 5
+    b       interrupt_entry
+    .else
     mov     x0, #\index
     b       exception_common
+    .endif
     .endr
 
 exception_common:
@@ -254,6 +259,88 @@ exception_common:
     mov     sp, x4
     bl      arch_exception          // never returns
     b       arch_halt
+
+// An interrupt, on the interrupted code's stack. The CPU masked
+// interrupts on the way in, so another can't arrive until eret. Save every
+// register the AAPCS64 lets arch_interrupt change: x0 to x18, x29, x30, all
+// of v0 to v31 (only the low 64 bits of v8 to v15 are preserved by
+// callees, and Swift copies through SIMD registers), FPSR, and FPCR, with
+// ELR_EL1 and SPSR_EL1 for eret. The frame is 720 bytes, a multiple of 16
+// so sp stays aligned.
+    .equ    INTERRUPT_FRAME, 720
+interrupt_entry:
+    sub     sp, sp, #INTERRUPT_FRAME
+    stp     x0, x1, [sp, #0]
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x8, x9, [sp, #64]
+    stp     x10, x11, [sp, #80]
+    stp     x12, x13, [sp, #96]
+    stp     x14, x15, [sp, #112]
+    stp     x16, x17, [sp, #128]
+    stp     x18, x29, [sp, #144]
+    mrs     x0, elr_el1
+    stp     x30, x0, [sp, #160]
+    mrs     x0, spsr_el1
+    mrs     x1, fpsr
+    stp     x0, x1, [sp, #176]
+    mrs     x0, fpcr
+    str     x0, [sp, #192]
+    stp     q0, q1, [sp, #208]
+    stp     q2, q3, [sp, #240]
+    stp     q4, q5, [sp, #272]
+    stp     q6, q7, [sp, #304]
+    stp     q8, q9, [sp, #336]
+    stp     q10, q11, [sp, #368]
+    stp     q12, q13, [sp, #400]
+    stp     q14, q15, [sp, #432]
+    stp     q16, q17, [sp, #464]
+    stp     q18, q19, [sp, #496]
+    stp     q20, q21, [sp, #528]
+    stp     q22, q23, [sp, #560]
+    stp     q24, q25, [sp, #592]
+    stp     q26, q27, [sp, #624]
+    stp     q28, q29, [sp, #656]
+    stp     q30, q31, [sp, #688]
+
+    bl      arch_interrupt
+
+    ldp     q0, q1, [sp, #208]
+    ldp     q2, q3, [sp, #240]
+    ldp     q4, q5, [sp, #272]
+    ldp     q6, q7, [sp, #304]
+    ldp     q8, q9, [sp, #336]
+    ldp     q10, q11, [sp, #368]
+    ldp     q12, q13, [sp, #400]
+    ldp     q14, q15, [sp, #432]
+    ldp     q16, q17, [sp, #464]
+    ldp     q18, q19, [sp, #496]
+    ldp     q20, q21, [sp, #528]
+    ldp     q22, q23, [sp, #560]
+    ldp     q24, q25, [sp, #592]
+    ldp     q26, q27, [sp, #624]
+    ldp     q28, q29, [sp, #656]
+    ldp     q30, q31, [sp, #688]
+    ldr     x0, [sp, #192]
+    msr     fpcr, x0
+    ldp     x0, x1, [sp, #176]
+    msr     spsr_el1, x0
+    msr     fpsr, x1
+    ldp     x30, x0, [sp, #160]
+    msr     elr_el1, x0
+    ldp     x18, x29, [sp, #144]
+    ldp     x16, x17, [sp, #128]
+    ldp     x14, x15, [sp, #112]
+    ldp     x12, x13, [sp, #96]
+    ldp     x10, x11, [sp, #80]
+    ldp     x8, x9, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp, #0]
+    add     sp, sp, #INTERRUPT_FRAME
+    eret
 
 // void arch_page_tables_changed(void): a store barrier, so the table walker
 // sees entries Swift added before anything uses them, then a context

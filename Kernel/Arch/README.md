@@ -22,8 +22,11 @@ choosing the folder is the choice of architecture.
   `Platform.mappedMemory` one to one, except the two guard pages, which
   it leaves unmapped, installs the exception handlers, and
   calls `kmain` on the first core only, with the address of whatever the
-  boot loader passed, or 0 if it passed nothing. Each handler runs on the
-  exception stack without touching the stack that faulted, so a bad stack
+  boot loader passed, or 0 if it passed nothing. It sends every
+  interrupt to `arch_interrupt`, on the interrupted code's stack, saving
+  and restoring every register a Swift function may change, SIMD
+  registers included, and returning to the interrupted code. Each
+  exception handler runs on the exception stack without touching the stack that faulted, so a bad stack
   pointer is still reported, and calls `arch_exception`. Test kernels call
   `fault_on_stack`, which moves the stack pointer to the given address and
   writes to the stack, for the `BadStack` suite. It also defines
@@ -36,6 +39,10 @@ choosing the folder is the choice of architecture.
   whatever registers describe the exception on that architecture and calls
   `panic` with a description and the faulting address. A Swift runtime
   trap should say so, since it's the most common cause.
+- `Interrupts.swift`: `arch_interrupt`, exported with `@_cdecl`, which
+  returns for a spurious interrupt and panics with
+  `Unexpected interrupt` for any other, and the interrupt controller's
+  setup, in an extension of `Platform`.
 - `Platform.swift`: an `enum Platform` with these members, which
   `Kernel/Core/` calls:
 
@@ -50,6 +57,9 @@ choosing the folder is the choice of architecture.
   | `static func write(_ byte: UInt8)` | Writes one byte to the serial port |
   | `static func powerOff() -> Never` | Turns the machine off |
   | `static func halt() -> Never` | Stops the current core for good |
+  | `static func startInterrupts()` | Sets up the interrupt controller and enables interrupts. Called once, after the page allocator is set up |
+  | `static func waitForInterrupt()` | Waits until an interrupt arrives (`wfi`, `hlt`) |
   | `static func exitQEMU(status: UInt8) -> Never` | Stops QEMU with an exit status; test kernels only |
+  | `static func interruptSelf()` | Sends this core an interrupt that nothing handles; test kernels only |
 
 If a folder is missing a member, the build fails with an error naming it.

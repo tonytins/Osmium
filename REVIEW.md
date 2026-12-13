@@ -32,8 +32,8 @@ with checks for a kernel. The rules it checks against are in
 - **Assembly and C:** Is it limited to what Swift can't express, in
   `Bridge.h`, `Runtime/`, or a `Boot.S`? Do the declarations in `Bridge.h`
   match the definitions?
-- **Heap:** Does anything allocate before `pageAllocator` is set up, or on
-  the panic or exception path? A class, `Array`, `String`, or string
+- **Heap:** Does anything allocate before `pageAllocator` is set up, on
+  the panic or exception path, or in an interrupt handler? A class, `Array`, `String`, or string
   interpolation allocates. Does a new suite that allocates check every
   page comes back, as `SwiftTypes` does?
 - **Architectures:** Does a change to `Kernel/Core/` build and pass on both?

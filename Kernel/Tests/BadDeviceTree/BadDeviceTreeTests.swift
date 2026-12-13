@@ -9,7 +9,7 @@ enum Suite {
             context.expectPanic("Can't read the device tree.")
             _ = describeMachine(
                 deviceTreeAt: fixture_scratch_address(),
-                MachineRequirements(console: "arm,pl011", readable: 0..<UInt.max, devices: 0..<UInt.max),
+                MachineRequirements(console: "arm,pl011", interruptController: "arm,cortex-a15-gic", readable: 0..<UInt.max, devices: 0..<UInt.max),
             )
         }
     }
