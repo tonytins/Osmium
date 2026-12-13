@@ -4,8 +4,14 @@
 // .note.Xen note below and jumps there in 32-bit protected mode, with
 // paging off, flat segments, and no stack (PVH boot ABI, in Xen's
 // docs/misc/pvh.pandoc). _start checks for long mode, builds page tables,
-// switches to 64-bit mode, installs the exception handlers, and calls kmain
-// with start_info's address.
+// switches to 64-bit mode, installs the exception handlers on their own
+// stack, and calls kmain with start_info's address.
+
+// The 64-bit TSS (Intel SDM Vol. 3A, section 8.7): offsets of the fields
+// Boot.S sets, and its size.
+    .equ    TSS_IST1, 36
+    .equ    TSS_IO_MAP_BASE, 102
+    .equ    TSS_SIZE, 104
 
 // Xen ELF note type 18, XEN_ELFNOTE_PHYS32_ENTRY: the 32-bit entry address.
     .section .note.Xen, "a", @note
@@ -119,17 +125,50 @@ long_mode:
     // address, kmain sees the alignment the SysV ABI requires.
     mov     $__stack_top, %rsp
 
+    // The CPU pushes an exception's frame before any handler runs, so a
+    // fault with a bad stack pointer would fault again while pushing, and
+    // end in a triple fault. Interrupt stack table entry 1 in the TSS gives
+    // every exception a known stack instead (Intel SDM Vol. 3A, section
+    // 6.14.5). The TSS is in .bss, already zero, and an I/O map base of
+    // 104, its size, means it has no I/O permission bitmap.
+    movq    $__exception_stack_top, tss + TSS_IST1
+    movw    $TSS_SIZE, tss + TSS_IO_MAP_BASE
+
+    // The TSS descriptor at selector 0x18 (Intel SDM Vol. 3A, section
+    // 8.2.3) splits the TSS's address across its 16 bytes, so build it
+    // here: limit bits 15:0 (the size minus 1), base bits 23:0, type 0x89
+    // (present, ring 0, available 64-bit TSS), base bits 31:24, then base
+    // bits 63:32 in the second 8 bytes.
+    mov     $tss, %rax
+    mov     %eax, %edx
+    and     $0xFFFFFF, %edx
+    shl     $16, %rdx
+    or      $(TSS_SIZE - 1), %rdx
+    mov     %rax, %rcx
+    shr     $24, %rcx
+    and     $0xFF, %ecx
+    shl     $56, %rcx
+    or      %rcx, %rdx
+    movabs  $(0x89 << 40), %rcx
+    or      %rcx, %rdx
+    mov     %rdx, gdt_tss
+    shr     $32, %rax
+    mov     %rax, gdt_tss + 8
+    mov     $0x18, %ax
+    ltr     %ax
+
     // Fill the IDT's first 32 entries, the CPU exceptions, with 64-bit
     // interrupt gates (Intel SDM Vol. 3A, section 6.14.1): offset bits
-    // 15:0, code segment 0x08, type 0x8E (present, ring 0, interrupt gate,
-    // no IST), offset bits 31:16, then offset bits 63:32.
+    // 15:0, code segment 0x08, type 0x8E (present, ring 0, interrupt gate)
+    // with IST entry 1 in bits 2:0, offset bits 31:16, then offset bits
+    // 63:32.
     mov     $exception_stubs, %rax
     mov     $idt, %rdi
     mov     $32, %ecx
 1:  mov     %rax, %rdx
     mov     %dx, (%rdi)
     movw    $0x08, 2(%rdi)
-    movw    $0x8E00, 4(%rdi)
+    movw    $0x8E01, 4(%rdi)
     shr     $16, %rdx
     mov     %dx, 6(%rdi)
     shr     $16, %rdx
@@ -194,10 +233,12 @@ exception_stubs:
     exception_stub 30, 1
     exception_stub 31, 0
 
-// The stack now holds the vector, the error code, then the CPU's frame,
-// which starts with RIP. Move to the exception stack and hand them, with
-// CR2, to arch_exception in Exceptions.swift. Nothing returns from there,
-// so no registers are saved.
+// The CPU has moved to the exception stack, through IST entry 1, and the
+// stack now holds the vector, the error code, then the CPU's frame, which
+// starts with RIP. Hand them, with CR2, to arch_exception in
+// Exceptions.swift, from the top of the exception stack so it starts
+// 16-byte aligned. An exception during that call starts over from the top
+// too, which is safe because nothing returns, so no registers are saved.
 exception_common:
     mov     (%rsp), %rdi
     mov     8(%rsp), %rsi
@@ -224,18 +265,35 @@ arch_halt:
 1:  hlt
     jmp     1b
 
+// void fault_on_stack(uintptr_t stack_pointer): move the stack to
+// stack_pointer and push to it, for the BadStack suite. Only test kernels
+// call it, and --gc-sections drops it from the kernel.
+    .section .text.fault_on_stack, "ax"
+    .global fault_on_stack
+fault_on_stack:
+    mov     %rdi, %rsp
+    push    %rax
+    jmp     arch_halt
+
     .section .rodata
 no_long_mode_message:
     .asciz  "KERNEL PANIC: This CPU doesn't support 64-bit long mode.\r\n"
 
 // Code segment 0x08 is 64-bit (L, bit 53) and data segment 0x10 is
-// writable data. Long mode ignores their base and limit.
+// writable data. Long mode ignores their base and limit. The TSS
+// descriptor at 0x18 takes two entries, which _start fills in; ltr marks
+// it busy, so the GDT is in .data.
+    .section .data
     .balign 8
 gdt:
     .quad   0
     .quad   0x00AF9A000000FFFF
     .quad   0x00CF92000000FFFF
+gdt_tss:
+    .quad   0, 0
 gdt_end:
+
+    .section .rodata
 
 gdt_pointer:
     .word   gdt_end - gdt - 1
@@ -267,3 +325,6 @@ page_table_pool:
 page_table_pool_end:
 idt:
     .skip   32 * 16
+    .balign 16
+tss:
+    .skip   TSS_SIZE

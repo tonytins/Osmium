@@ -56,6 +56,10 @@ static inline uintptr_t page_table_pool_end_address(void) {
 // Only for entries that were empty: changing or removing one needs more.
 void arch_page_tables_changed(void);
 
+// Moves the stack pointer to `stack_pointer` and writes to the stack, for
+// the BadStack suite. From Boot.S; only test kernels link it.
+_Noreturn void fault_on_stack(uintptr_t stack_pointer);
+
 // Test fixtures, from Testing/Fixtures.S. Only test kernels link them.
 static inline uintptr_t fixture_virt_dtb_address(void) {
     extern char fixture_virt_dtb[];

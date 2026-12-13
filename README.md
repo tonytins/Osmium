@@ -50,6 +50,7 @@ Nothing left to do. Powering off.
 PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
 PASS BadHeapFree: panicked as expected (Can't free this heap memory.)
 PASS BadPageFree: panicked as expected (Can't free these pages.)
+PASS BadStack: panicked as expected (Data abort)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS BootMemory: 9 of 9 tests passed
 PASS DeviceTree: 28 of 28 tests passed

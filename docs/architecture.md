@@ -129,7 +129,9 @@ paging off and no stack. SeaBIOS runs first; with `-display none`, as
 3. `CR4` turns on PAE and SSE, `CR3` gets the page tables, `EFER.LME`
    allows long mode, and `CR0.PG` turns on paging, which enters it.
 4. A 64-bit GDT is loaded, and a far jump starts 64-bit code.
-5. The IDT's 32 exception entries are filled in, and `kmain` runs with
+5. The TSS's interrupt stack table entry 1 is set to the exception stack,
+   `ltr` loads the TSS, and the IDT's 32 exception entries are filled in,
+   each using that entry. Then `kmain` runs with
    `start_info`'s address. After the banner,
    `Platform.start(bootArgument:)` reads the memory map from it.
 
@@ -309,6 +311,15 @@ exception and panics with its address:
   an error code of 0 where the CPU doesn't push one. `ud2` inside the
   kernel image is a Swift runtime trap. Page faults also show `CR2`.
 
+Neither architecture touches the stack that faulted. On aarch64 the
+handler moves to the exception stack before using any stack. On x86_64
+the CPU pushes its exception frame first, so every IDT entry names
+interrupt stack table entry 1, which makes the CPU move to the exception
+stack before pushing. A fault with a bad stack pointer is reported like
+any other, as the `BadStack` suite checks, instead of faulting again
+while the frame is pushed. Every exception starts over at the top of the
+exception stack, which is safe only because none returns.
+
 A panic that starts while another is being written halts without writing,
 so a console that faults can't loop forever. In a test kernel, a panic
 stops QEMU instead of halting.
@@ -337,9 +348,5 @@ stops QEMU instead of halting.
   reservations, and the console. The console must be a PL011 that's a child
   of the root, named by a full path, and `/reserved-memory` can't use
   `ranges` to translate addresses.
-- **x86_64 stack faults.** The CPU pushes an exception frame on the current
-  stack before the handler moves to the exception stack. If that stack is
-  unusable, the result is a triple fault, which QEMU ends without a message,
-  until the IDT uses IST stacks.
 - **aarch64 PSCI** is called through `hvc`, which is right for `virt`
   without EL2 or EL3; other setups need `smc`.

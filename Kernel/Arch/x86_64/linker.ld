@@ -36,10 +36,9 @@ SECTIONS
         __bss_end = .;
     }
 
-    /* Exception handlers switch to their own stack once they start, so
-       the report doesn't run on the stack that faulted. The CPU still
-       pushes its frame on the old stack first; if that stack is unusable,
-       the result is a triple fault until the IDT uses IST stacks. */
+    /* The CPU moves to the exception stack before pushing an exception's
+       frame (IST entry 1 in Boot.S's TSS), so a fault caused by a bad
+       stack pointer can still be reported. */
     .stack (NOLOAD) : ALIGN(16) {
         . += 64K;
         __stack_top = .;

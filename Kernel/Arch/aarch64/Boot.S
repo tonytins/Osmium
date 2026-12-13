@@ -262,6 +262,17 @@ arch_semihosting_exit:
     add     sp, sp, #16
     ret
 
+// void fault_on_stack(uintptr_t stack_pointer): move the stack to
+// stack_pointer and store to it, for the BadStack suite. Only test kernels
+// call it, and --gc-sections drops it from the kernel.
+    .section .text.fault_on_stack, "ax"
+    .global fault_on_stack
+fault_on_stack:
+    mov     sp, x0
+    str     x1, [sp, #-16]!
+    b       arch_halt
+
+    .text
 // void arch_halt(void): mask interrupts and stop this core for good.
     .global arch_halt
 arch_halt:

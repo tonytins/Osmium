@@ -20,8 +20,11 @@ choosing the folder is the choice of architecture.
 - `Boot.S`: `_start`, which sets up the stack, zeroes `.bss`, maps
   `Platform.mappedMemory` one to one, installs the exception handlers, and
   calls `kmain` on the first core only, with the address of whatever the
-  boot loader passed, or 0 if it passed nothing. Each handler moves to the
-  exception stack and calls `arch_exception`. It also defines
+  boot loader passed, or 0 if it passed nothing. Each handler runs on the
+  exception stack without touching the stack that faulted, so a bad stack
+  pointer is still reported, and calls `arch_exception`. Test kernels call
+  `fault_on_stack`, which moves the stack pointer to the given address and
+  writes to the stack, for the `BadStack` suite. It also defines
   `boot_page_table`, the table `mapRAM` adds to, and `page_table_pool` to
   `page_table_pool_end`, zeroed 4 KiB tables for it, and
   `arch_page_tables_changed`, which makes added entries take effect.
