@@ -39,7 +39,7 @@ stage to the next, and add a line to the revision history.
 | 0.1 | Sirius | complete, not yet tagged | The foundations: booting on aarch64 and x86_64 under QEMU, panics, kernel test suites, CI, debugging, and docs |
 | 0.2 | Canopus | complete, not yet tagged | Memory and time: knowing the machine, versions, a heap, paging, interrupts, and timers |
 | 0.3 | Rigil Kentaurus | considered | Tasks and input |
-| 0.4 | Arcturus | considered | Graphics |
+| 0.4 | Arcturus | considered | Graphics and the keyboard |
 | 0.5 | Vega | considered | The desktop |
 
 ## 0.1, Sirius
@@ -109,12 +109,64 @@ know how much memory it had. Linux's `Image` format gets one.
 
 ## 0.3, Rigil Kentaurus
 
-Considered. Tasks and input: threads and a scheduler, keyboard input, and a
-shell on the serial port to drive the kernel by hand.
+Considered. Tasks and input: threads and a scheduler, input on the serial
+port, and a shell there to drive the kernel by hand. Threads are built for
+the desktop that comes later, with names, exit statuses, and ending one
+thread from another, so a task list and apps won't need a new interface.
+[swift-os](https://github.com/asaptf/swift-os) (Apache-2.0, Embedded Swift,
+on aarch64) is a reference for switching threads; as with 0.1, nothing is
+copied from it.
+
+**0.3.1xx, threads**
+
+- [ ] A thread table of fixed size, so the scheduler, which runs in
+  interrupts, never allocates.
+- [ ] A context switch on each architecture, a start trampoline,
+  `yield`, and the boot context as the idle thread.
+- [ ] A stack for each thread, from a pool in the first 4 MiB, with a
+  guard page under it.
+- [ ] Names, shown in panics, and an exit status with how the thread
+  ended, which a thread can wait for with `join`. Threads nobody joins
+  are detached, and the idle thread frees finished stacks.
+- [ ] Suites for threads, and for a thread's stack overflowing.
+
+**0.3.2xx, scheduling**
+
+- [ ] Preemption on the 100 Hz tick, round-robin.
+- [ ] Critical sections that turn interrupts off, around the heap and
+  the console.
+- [ ] `sleep` blocks the thread rather than resting the core.
+- [ ] A bounded queue a thread can block on, which an interrupt can add
+  to without allocating.
+- [ ] Ending another thread at once. What it allocated is leaked until
+  apps have memory of their own.
+- [ ] Suites for preemption, sleeping across threads, the heap under
+  preemption, and ending a thread.
+
+**0.3.3xx, serial input**
+
+- [ ] Receive interrupts on the PL011 and COM1, into a queue.
+- [ ] `osmium-test` feeds a suite's input to QEMU's serial port once the
+  kernel says it's ready.
+
+**0.3.4xx, the shell**
+
+- [ ] A shell on the serial port, in its own thread, with line editing.
+- [ ] `help`, `version`, `mem`, `uptime`, `threads`, `kill`, `sleep`,
+  `poweroff`, and `panic` and `fault` to set off the failure paths.
+- [ ] Suites that drive it through scripted input.
+
+Left for later: a fault in a thread still panics, since every thread is
+kernel code sharing one address space, until apps can be contained;
+priorities, until the compositor shows whether it needs them; and marking
+a thread that stops reading its events as not responding, which waits for
+0.5's event queues.
 
 ## 0.4, Arcturus
 
-Considered. Graphics on QEMU: a framebuffer, drawing, and fonts.
+Considered. Graphics on QEMU: a framebuffer, drawing, and fonts, and the
+keyboard, PS/2 on x86_64 and virtio-input on aarch64, typed into QEMU's
+window.
 [Bevel OS](https://github.com/andrisgauracs/bevel-os) (MIT, C, on an
 ESP32-S3) is the reference for the parts that aren't tied to its hardware:
 
@@ -164,6 +216,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | 0.3, Rigil Kentaurus, gets its plan, by my decision, and stays considered: threads built for the coming desktop (names, `join` and exit statuses, ending a thread), preemptive scheduling with a blocking queue, input on the serial port, and a serial shell. The real keyboard moves to 0.4, Arcturus, beside the framebuffer. |
 | 2026-12-13 | minor | Uptime and `sleep` land, completing 0.2.4xx and with it 0.2, Canopus, now complete, not yet tagged. `Clock.uptime` counts milliseconds in 10 ms ticks, and `Clock.sleep(milliseconds:)` rests the core between ticks for at least the time asked. A new `Time` suite checks both, and the tick rate, against the generic timer's count or the PIT. |
 | 2026-12-13 | minor | Timers tick at 100 Hz on both architectures: aarch64's generic virtual timer, and x86_64's local APIC timer, measured against the PIT at boot. A timer that never ticks panics with `The timer isn't ticking.`, which a new `StoppedTimer` suite checks, and a new `Timer` suite checks that interrupts keep every register, with test kernels overwriting the ones a function may change on every interrupt. |
 | 2026-12-13 | minor | 0.2.4xx begins, with `GitVersion.txt` at `0.2.400`: interrupt controllers and returning from an interrupt, then timer ticks at 100 Hz, then uptime and `sleep`. Interrupts are now on during boot and in every suite: aarch64 reads its GICv2 from the device tree, x86_64 masks the legacy PICs and turns on its local APIC, and an unexpected interrupt panics, which a new `UnexpectedInterrupt` suite checks. |
