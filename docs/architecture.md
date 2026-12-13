@@ -642,13 +642,30 @@ byte and writes one, so which terminal it runs on is picked when the
 kernel is built, with no runtime dispatch. The real kernel's is
 `SerialTerminal`, over the console; a screen and keyboard can be another.
 Lines are bytes, up to 128 of them, and command names ASCII, so the shell
-needs no `String`. It shows each byte as it's typed, since a serial
-terminal doesn't, and Enter, as `\r` or `\n`, ends a line. Other control
-bytes are left out for now.
+needs no `String`.
 
-The `Shell` suite drives it with input from `osmium-test`, through a
-`RecordingTerminal` that keeps what the shell writes for the suite to
-check.
+`LineEditor`, in `LineEditor.swift`, builds each line from bytes as
+they're typed, and shows the typing, since a serial terminal shows
+nothing itself:
+
+- Enter, as `\r`, `\n`, or `\r\n`, ends the line.
+- Backspace, as DEL (0x7F) or BS (0x08), removes the last character,
+  all of its UTF-8 bytes, and erases it with BS, a space, and BS.
+- Ctrl-U clears the line.
+- Escape sequences, such as the arrow keys', are read and dropped:
+  `ESC [` up to its final byte, `ESC O` and one byte, or ESC and one
+  byte.
+- A character that doesn't fit is dropped whole, and rings the bell.
+  Other control bytes are dropped.
+
+Erasing assumes each character takes one column, which wide characters,
+such as most CJK ones, don't. There's no history, and no moving the
+cursor within the line.
+
+The `LineEditor` suite types into an editor directly. The `Shell` and
+`ShellEditing` suites drive the shell with input from `osmium-test`,
+through a `RecordingTerminal` that keeps what the shell writes for the
+suite to check.
 
 ## Current limits
 

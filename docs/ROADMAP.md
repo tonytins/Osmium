@@ -153,7 +153,7 @@ copied from it.
 
 **0.3.4xx, the shell**
 
-- [ ] A shell on the serial port, in its own thread, with line editing.
+- [x] A shell on the serial port, in its own thread, with line editing.
 - [ ] `help`, `version`, `mem`, `uptime`, `threads`, `kill`, `sleep`,
   `poweroff`, and `panic` and `fault` to set off the failure paths.
 - [ ] Suites that drive it through scripted input.
@@ -219,6 +219,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | The shell edits its line. `LineEditor` takes `\r`, `\n`, or `\r\n` as one Enter, removes a whole UTF-8 character on backspace (DEL or BS), clears the line on ctrl-U, drops escape sequences such as the arrow keys' whole, and rings the bell for a character that doesn't fit. A new `LineEditor` suite types into it directly, and a new `ShellEditing` suite drives the shell with keystrokes through `osmium-test`. History and moving the cursor wait for the desktop's terminal. |
 | 2026-12-13 | minor | 0.3.4xx begins, with `GitVersion.txt` at `0.3.400`: the shell's scaffolding, then line editing, then the everyday commands, then the failure paths and powering off. The real kernel now ends its boot by starting a shell on the serial port, in its own thread, with `help`, `version`, and `poweroff`. The shell runs on a `Terminal`, a small protocol a screen and keyboard can implement later, and its commands are a table, as in Haiku's kernel debugger. A new `Shell` suite drives it through `osmium-test`. CI's boot now sends the shell `version` and `poweroff`. COM1 no longer has its FIFO turned on, which cleared a byte typed during boot. |
 | 2026-12-13 | minor | The serial port receives, completing 0.3.3xx, serial input. `Platform.startSerialInput()` turns on the PL011's receive and receive-timeout interrupts, and COM1's received-data interrupt, and each handler hands every byte waiting to `Console.received(_:)`, which `Console.read()` takes from. A new `SerialInput` suite reads a line `osmium-test` sends, and checks that what the queue can't hold is dropped and counted while the rest stays in order. It passes under QEMU 11.1 on macOS and 8.2 on Ubuntu. |
 | 2026-12-13 | minor | Device interrupts are routed. aarch64 reads the console's interrupt from the device tree (`<0 1 4>` on `virt`, GIC ID 33) and the GIC sends it to this core with its trigger; x86_64 maps the I/O APIC at q35's `0xFEC00000`, checks its version register, and sends COM1's ISA line 4 to vector 80. A device interrupt the controller doesn't have panics with `Can't route a device's interrupt.`, which a new `BadInterruptRoute` suite checks, and a new `InterruptRouting` suite checks the routing as the controllers hold it. The `DeviceTree` suite gains a fixture, `interrupts.dts`, for consoles whose interrupts it refuses. By my decision, a suite's `input` file uses Unix line endings. |

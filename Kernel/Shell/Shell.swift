@@ -9,6 +9,10 @@
 struct Shell<T: Terminal> {
     var terminal: T
 
+    /// Builds each line from what's typed. It lasts from line to line, so
+    /// the `\n` of a `\r\n` isn't taken for a second, empty line.
+    private var editor = LineEditor(capacity: lineCapacity)
+
     /// What the shell shows before each line.
     static var prompt: StaticString { "osmium> " }
 
@@ -49,22 +53,13 @@ struct Shell<T: Terminal> {
         command.run(&self, Array(words.dropFirst()))
     }
 
-    /// Reads a line, showing each byte as it's typed, since a serial
-    /// terminal doesn't. Enter, sent as `\r` or `\n`, ends it. Other
-    /// control bytes are left out, and bytes past `lineCapacity` dropped.
+    /// Reads a line, with the editing `LineEditor` gives.
     private mutating func readLine() -> [UInt8] {
-        var line: [UInt8] = []
         while true {
             let byte = terminal.read()
-            if byte == UInt8(ascii: "\r") || byte == UInt8(ascii: "\n") {
-                terminal.write(UInt8(ascii: "\n"))
+            if let line = editor.take(byte, showingOn: &terminal) {
                 return line
             }
-            guard byte >= 0x20, byte != 0x7F, line.count < Self.lineCapacity else {
-                continue
-            }
-            line.append(byte)
-            terminal.write(byte)
         }
     }
 }

@@ -39,6 +39,7 @@ PASS Formatting: 5 of 5 tests passed
 PASS FragmentedMemory: panicked as expected (The usable memory splits into more than 16 ranges.)
 PASS Heap: 9 of 9 tests passed
 PASS InterruptRouting: 4 of 4 tests passed
+PASS LineEditor: 9 of 9 tests passed
 PASS NoThreadLeft: panicked as expected (No thread is left to run.)
 PASS OutOfMemory: panicked as expected (Out of memory.)
 PASS PageAllocator: 10 of 10 tests passed
@@ -48,6 +49,7 @@ PASS Runtime: 5 of 5 tests passed
 PASS SchedulingPolicy: 7 of 7 tests passed
 PASS SerialInput: 3 of 3 tests passed
 PASS Shell: 5 of 5 tests passed
+PASS ShellEditing: 3 of 3 tests passed
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)
