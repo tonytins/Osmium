@@ -39,7 +39,7 @@ stage to the next, and add a line to the revision history.
 | 0.1 | Sirius | complete, not yet tagged | The foundations: booting on aarch64 and x86_64 under QEMU, panics, kernel test suites, CI, debugging, and docs |
 | 0.2 | Canopus | complete, not yet tagged | Memory and time: knowing the machine, versions, a heap, paging, interrupts, and timers |
 | 0.3 | Rigil Kentaurus | complete, not yet tagged | Tasks and input |
-| 0.4 | Arcturus | considered | Graphics and the keyboard |
+| 0.4 | Arcturus | considered | More cores, processes, files, and programs, for graphics and the keyboard |
 | 0.5 | Vega | considered | The desktop |
 
 ## 0.1, Sirius
@@ -166,17 +166,79 @@ a thread that stops reading its events as not responding, which waits for
 
 ## 0.4, Arcturus
 
-Considered. Graphics on QEMU: a framebuffer, drawing, and fonts, and the
-keyboard, PS/2 on x86_64 and virtio-input on aarch64, typed into QEMU's
-window. Much of what follows is a set of ideas to discuss when 0.4 is
-planned, not a commitment.
-[Bevel OS](https://github.com/andrisgauracs/bevel-os) (MIT, C, on an
-ESP32-S3) is the reference for the parts that aren't tied to its hardware:
+Considered, with a plan. Graphics and the keyboard are its goal, and
+everything before them is there so the kernel can carry them: more than one
+core, memory the kernel protects, processes that a crash ends without
+taking the system down, files, programs, and drivers as modules. It's where
+Osmium takes its shape: Unix-like, with the structure of Haiku's kernel, a
+modular kernel with its drivers as modules. Haiku (MIT) is the main
+reference; [xv6](https://github.com/mit-pdos/xv6-riscv) (MIT) and
+[SerenityOS](https://github.com/SerenityOS/serenity) (BSD-2-Clause) are
+second opinions, and nothing is copied from any of them. The details of
+each band are settled when it begins.
 
-- a compositor that tracks damaged rectangles and repaints only those;
-- a pointer drawn over the picture that never writes to the framebuffer;
-- framebuffer dumps and key and pointer injection over the serial port,
-  which fit the test protocol and let a headless QEMU be checked by eye.
+**0.4.1xx, more cores**
+
+- [ ] Starting the other cores: PSCI on aarch64, INIT and SIPI on x86_64.
+- [ ] Locks that work across cores, in place of critical sections that only
+  turn interrupts off.
+- [ ] A scheduler on each core, with interrupts between cores to wake one.
+- [ ] Suites run on more than one core.
+
+**0.4.2xx, kernel memory protection**
+
+- [ ] The kernel mapped with real page permissions: code read-only, data
+  never executable.
+- [ ] The kernel in its own part of the address space, leaving the rest for
+  processes.
+- [ ] Suites for writing to code and running data.
+
+**0.4.3xx, processes**
+
+- [ ] User mode, and an address space for each process.
+- [ ] System calls.
+- [ ] A fault in a process ends that process, not the system, and gives
+  back what it held.
+
+**0.4.4xx, files**
+
+- [ ] A VFS layer.
+- [ ] A filesystem held in memory, built into the boot image.
+- [ ] `/dev`, for the devices the kernel knows.
+
+**0.4.5xx, programs**
+
+- [ ] Loading ELF programs from a file, each segment mapped with the
+  permissions it asks for.
+- [ ] The shell starts programs, and waits for them.
+
+**0.4.6xx, modules**
+
+- [ ] A driver model after Haiku's modules, compiled into the kernel first,
+  and loaded from files later.
+- [ ] The console UARTs and the timers moved onto it.
+
+**0.4.7xx, graphics**
+
+[Bevel OS](https://github.com/andrisgauracs/bevel-os) (MIT, C, on an
+ESP32-S3) is the reference for the parts that aren't tied to its hardware.
+Which display device QEMU gives each architecture is decided when the band
+begins.
+
+- [ ] A framebuffer driver, as a module.
+- [ ] Drawing and fonts.
+- [ ] Framebuffer dumps over the serial port, which fit the test protocol
+  and let a headless QEMU be checked by eye.
+
+**0.4.8xx, the keyboard**
+
+- [ ] PS/2 on x86_64 and virtio-input on aarch64, as modules, typed into
+  QEMU's window.
+- [ ] Key injection over the serial port for the suites.
+
+Ideas from Bevel OS that wait for 0.5: a compositor that tracks damaged
+rectangles and repaints only those, and a pointer drawn over the picture
+that never writes to the framebuffer.
 
 ## 0.5, Vega
 
@@ -187,16 +249,16 @@ VentureOS but in a direction of its own, to be discussed when 0.4 is done.
 
 Worth doing someday, in no order, and not yet given a release.
 
-- **A second core,** started through PSCI on aarch64 and the APIC on x86_64.
-- **Storage,** on virtio-blk, with a filesystem.
-- **Apps as separate files,** loaded and run in their own tasks, with a
-  crash in an app reported without taking the system down, as Bevel OS does.
-- **Networking,** on virtio-net.
+- **RISC-V,** whose bare-metal Embedded Swift library the toolchain already
+  ships (`riscv64-none-none-eabi`). Best as a short release of its own once
+  0.4 lands, when there's multicore, user mode, and graphics to port.
+- **Networking,** on virtio-net, with a network stack. After the desktop.
+- **Memory hardening:** ASLR, and keeping the kernel from touching user
+  memory by accident (SMAP on x86_64, PAN on aarch64).
+- **Storage,** on virtio-blk, with a filesystem on disk.
 - **Real hardware,** such as a Raspberry Pi or a PC, starting with a serial
   console.
 - **UEFI boot,** beside QEMU's direct boot.
-- **RISC-V,** whose bare-metal Embedded Swift library the toolchain already
-  ships (`riscv64-none-none-eabi`).
 - **Your own libraries in the kernel:** whether swift-cst, or Hudini's
   UIScript reader, can build under Embedded Swift.
 - **Release notes and tags** made from the roadmap, and published images.
@@ -219,6 +281,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | 0.4, Arcturus, gets its plan, by my decision, and stays considered. Graphics and the keyboard remain its goal, and the bands before them make the kernel ready to carry them: more cores, kernel memory protection, processes, files, ELF programs, and drivers as modules, with Haiku as the main reference. Osmium is Unix-like, with the structure of Haiku's kernel. RISC-V, networking, ASLR, and SMAP move to Ideas, and the second core and apps as separate files come off it. |
 | 2026-12-13 | minor | 0.3, Rigil Kentaurus, is complete, not yet tagged, with every band ticked. 0.4, Arcturus, stays considered while its plan is discussed, and `GitVersion.txt` stays at `0.3.400` until it begins. |
 | 2026-12-13 | minor | The shell's failure paths and powering off land, completing 0.3.4xx, the shell, and with it the last of 0.3's bands. `panic` panics, and `fault` reads `Platform.memoryLimit`, which is never mapped, for a data abort or a page fault. A new protocol line, `SUITE EXPECT POWER OFF`, which `context.expectPowerOff()` writes, lets a suite end by turning the machine off: it passes when QEMU exits with no panic and no `SUITE DONE`. New `ShellPanic`, `ShellFault`, and `ShellPowerOff` suites run each. |
 | 2026-12-13 | minor | The shell's everyday commands land: `uptime`, `mem`, `threads`, `kill`, and `sleep`. `threads` lists each thread's number, state, processor time, and name through a new `Threads.list()`, which copies the table with interrupts off and builds the list after, for the desktop's task list too. `kill` ends a thread by the number `threads` shows, and refuses the boot and idle threads and the shell's own. A new `ShellCommands` suite drives each, and the arguments they refuse. |
