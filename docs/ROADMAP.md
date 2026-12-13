@@ -121,8 +121,8 @@ copied from it.
 
 - [x] A thread table of fixed size, so the scheduler, which runs in
   interrupts, never allocates.
-- [ ] A context switch on each architecture, a start trampoline,
-  `yield`, and the boot context as the idle thread.
+- [x] A context switch on each architecture, a start trampoline, and
+  `yield`.
 - [x] A stack for each thread, from a pool in the first 4 MiB, with a
   guard page under it.
 - [x] Names, shown in panics, and an exit status with how the thread
@@ -133,6 +133,8 @@ copied from it.
 **0.3.2xx, scheduling**
 
 - [ ] Preemption on the 100 Hz tick, round-robin.
+- [ ] An idle thread that rests the core when every other thread is
+  blocked.
 - [ ] Critical sections that turn interrupts off, around the heap and
   the console.
 - [ ] `sleep` blocks the thread rather than resting the core.
@@ -216,6 +218,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | By my decision, the idle thread moves from 0.3.1xx to 0.3.2xx, where blocking first makes it needed: while switching is cooperative the boot thread is always ready, and detached threads free their own entries. That completes 0.3.1xx, threads. |
 | 2026-12-13 | minor | Threads have names, exit statuses, `join`, and `detach`. `Threads.start(name:_:)` returns a `ThreadID` that carries its entry's generation, so a stale ID never names a newer thread, and throws `ThreadError.tableFull` rather than returning nil. A detached thread gives its entry back as it ends, so nothing has to collect finished threads, and every panic ends by naming the thread that was running. The `Threads` suite grows to 18 tests, and a new `ThreadStackOverflow` suite checks a thread running out of stack. The idle thread is still to come, so 0.3.1xx isn't complete. |
 | 2026-12-13 | minor | Threads switch, cooperatively, on both architectures. `Threads.start(_:)` runs a closure on a stack from the pool, and `Threads.yield()` runs the next ready thread, through `arch_switch_threads`, which keeps the registers a function must keep, d8 to d15 and FPCR on aarch64 and MXCSR and the x87 control word on x86_64 included, in a frame on the thread's stack. The thread table moves to static storage, so the boot allocates nothing for it. The `Threads` suite checks threads take turns and that registers survive a switch, and a new `NoReadyThread` suite checks the panic when the last ready thread ends. The idle thread moves to the next step, with freeing finished threads. |
 | 2026-12-13 | minor | 0.3, Rigil Kentaurus, is in development, and 0.3.1xx begins, with `GitVersion.txt` at `0.3.100`: the stack pool and the thread table, then switching threads, then names, `join`, and exit statuses. Each `linker.ld` lays out 16 thread stacks of 32 KiB, each over a guard page `Boot.S` leaves unmapped, and a stack overflow now says which stack ran out, which a new `ThreadStackGuard` suite checks for the pool. The boot thread is entry 0 of a fixed table, which a new `Threads` suite checks. |
