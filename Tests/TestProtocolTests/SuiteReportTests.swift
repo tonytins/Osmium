@@ -162,3 +162,76 @@ func `unreadable counts fail the suite`(doneLine: String) {
     let report = SuiteReport(output: output)
     #expect(!report.passed)
 }
+
+// MARK: - Input
+
+enum WithInput {
+    static let asksOnce = """
+        SUITE START SerialInput\r
+        SUITE WAITING FOR INPUT\r
+        TEST PASS reads a line\r
+        SUITE DONE 1/1\r
+
+        """
+
+    static let asksTwice = """
+        SUITE START SerialInput\r
+        SUITE WAITING FOR INPUT\r
+        SUITE WAITING FOR INPUT\r
+        TEST PASS reads a line\r
+        SUITE DONE 1/1\r
+
+        """
+}
+
+@Test func `a suite that asks once for the input it has passes`() {
+    let report = SuiteReport(output: WithInput.asksOnce, hasInput: true)
+    #expect(report.passed)
+    #expect(report.inputRequests == 1)
+}
+
+@Test func `a suite that asks for input it doesn't have fails`() {
+    let report = SuiteReport(output: WithInput.asksOnce)
+    #expect(!report.passed)
+    #expect(report.problems == ["The suite waited for input, but has no input file."])
+}
+
+@Test func `a suite with input it never asks for fails`() {
+    let report = SuiteReport(output: Recorded.formatting, hasInput: true)
+    #expect(!report.passed)
+    #expect(report.problems == ["The suite has an input file, but never waited for input."])
+}
+
+@Test func `a suite that asks for input twice fails`() {
+    let report = SuiteReport(output: WithInput.asksTwice, hasInput: true)
+    #expect(!report.passed)
+    #expect(report.problems == ["The suite waited for input 2 times, but the runner sends it once."])
+}
+
+@Test func `the cue is a whole line, in pieces or not`() {
+    var cue = InputCue()
+    let pieces = ["SUITE START SerialInput\r\nSUITE WAIT", "ING FOR INP", "UT\r\nTEST PASS x\r\n"]
+    let found = pieces.map { cue.scan(Array($0.utf8)) }
+    #expect(found == [false, false, true])
+    #expect(cue.seen)
+}
+
+@Test func `the cue counts only the first time`() {
+    var cue = InputCue()
+    let found = (0..<2).map { _ in cue.scan(Array("SUITE WAITING FOR INPUT\n".utf8)) }
+    #expect(found == [true, false])
+}
+
+@Test(arguments: [
+    "SUITE WAITING FOR INPUT NOW\r\n",
+    "SUITE WAITING FOR INPUT\rSUITE WAITING FOR INPUT\r\n",
+    "  SUITE WAITING FOR INPUT\r\n",
+    "SUITE WAITING FOR INPU\r\n",
+    "SUITE WAITING FOR INPUT",
+])
+func `a line that only starts or ends like the cue isn't it`(output: String) {
+    var cue = InputCue()
+    let found = cue.scan(Array(output.utf8))
+    #expect(!found)
+    #expect(!cue.seen)
+}

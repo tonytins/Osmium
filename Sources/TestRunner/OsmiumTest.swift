@@ -8,10 +8,11 @@ struct OsmiumTest: ParsableCommand {
         commandName: "osmium-test",
         abstract: "Boot one kernel test suite in QEMU and report its results.",
         discussion: """
-            Everything after -- is the QEMU command line. It runs with stdin \
-            closed, and its serial port must be its standard output \
-            (-serial stdio). The suite's verdict comes from the serial output, \
-            not from QEMU's exit status.
+            Everything after -- is the QEMU command line. Its serial port \
+            must be its standard input and output (-serial stdio). Its \
+            standard input is closed, unless --input names a file, which is \
+            sent once the suite writes SUITE WAITING FOR INPUT. The suite's \
+            verdict comes from the serial output, not from QEMU's exit status.
 
             Exit status: 0 when the suite passed, 1 when it failed, 2 when \
             QEMU couldn't start, and 64 for a wrong command line.
@@ -29,6 +30,9 @@ struct OsmiumTest: ParsableCommand {
     @Option(help: "text for people, or json for one JSON object per suite.")
     var format: Format = .text
 
+    @Option(help: "A file to send to the serial port, as is, when the suite asks for input.")
+    var input: String?
+
     @Flag(help: "Show the serial output even when the suite passes.")
     var showOutput = false
 
@@ -42,18 +46,29 @@ struct OsmiumTest: ParsableCommand {
         guard !command.isEmpty else {
             throw ValidationError("Give the QEMU command after --.")
         }
+        if let input, !FileManager.default.isReadableFile(atPath: input) {
+            throw ValidationError("--input \(input) isn't a file osmium-test can read.")
+        }
     }
 
     func run() throws {
+        let inputData: Data?
+        do {
+            inputData = try input.map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+        } catch {
+            FileHandle.standardError.write(Data("osmium-test: couldn't read \(input ?? ""): \(error)\n".utf8))
+            throw ExitCode(64)
+        }
+
         let result: QEMURun
         do {
-            result = try QEMURun(command: command, timeout: .seconds(timeout))
+            result = try QEMURun(command: command, input: inputData, timeout: .seconds(timeout))
         } catch {
             FileHandle.standardError.write(Data("osmium-test: couldn't start QEMU: \(error)\n".utf8))
             throw ExitCode(2)
         }
 
-        let report = SuiteReport(output: result.output, timedOut: result.timedOut)
+        let report = SuiteReport(output: result.output, timedOut: result.timedOut, hasInput: input != nil)
         switch format {
         case .text:
             print(textReport(report, output: result.output))

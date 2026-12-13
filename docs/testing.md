@@ -116,6 +116,7 @@ The harness, in `Kernel/Testing/Testing.swift`:
 | `context.expect(_ condition:, _ message:)` | Fails the test with `message` if `condition` is false |
 | `context.expect(_ capture:, equals:, _ message:)` | Fails the test if a `TextCapture` doesn't hold exactly the text given, and reports what it held |
 | `context.expectPanic(_ message:)` | Says the test will end the suite in a panic whose message starts with `message` |
+| `context.askForInput()` | Tells the runner the suite is ready for its `input` file, which then arrives on the serial port |
 | `TextCapture` | Collects up to 32 bytes of output, such as a formatter's, to compare |
 | `context.memory` | The `BootMemory` `Platform.start(bootArgument:)` read when the suite booted |
 | `context.reachable` | The RAM `mapMemory` made reachable when the suite booted |
@@ -153,6 +154,13 @@ in a `qemu-flags` file in its folder, and `make test` adds them for that
 suite alone. QEMU takes the last `-m` it's given, so `Paging`'s file,
 `-m 5000M`, gives it RAM past the boot map on both architectures and past
 x86_64's PCI hole.
+
+A suite that reads the serial port puts what to send in an `input` file in
+its folder, and calls `context.askForInput()` once it's ready to receive:
+a byte sent before then may be lost. `make test` passes the file to
+`osmium-test` with `--input`, which sends it as is, every byte, with no
+escapes, once the suite asks. A suite fails if it asks without an
+`input` file, asks more than once, or has one and never asks.
 
 ### Fixtures
 
@@ -211,6 +219,7 @@ A test kernel writes these lines, each ending in `\r\n`:
 | `TEST PASS <test>` | A test passed |
 | `TEST FAIL <test>: <message>` | A test failed |
 | `SUITE EXPECT PANIC <prefix>` | The suite will end in a panic starting with `<prefix>` |
+| `SUITE WAITING FOR INPUT` | The suite is ready for its input, which the runner sends once |
 | `SUITE DONE <passed>/<total>` | Every test ran |
 | `KERNEL PANIC: <message>` | The kernel panicked; detail lines indented by two spaces follow |
 
@@ -218,6 +227,7 @@ A test kernel writes these lines, each ending in `\r\n`:
 
 - it started;
 - QEMU stopped before the timeout;
+- it asked for input once if it has an `input` file, and never if not;
 - no test failed;
 - and either it expected a panic and got one with the right message, or it
   expected none, ran at least one test, reached `SUITE DONE`, and the counts
@@ -250,7 +260,14 @@ $(swift build --show-bin-path)/osmium-test --timeout 30 -- \
 | --- | --- |
 | `--timeout <seconds>` | Stop QEMU and fail the suite after this long (default 60) |
 | `--format text` or `json` | Report for people, or as one JSON object per suite |
+| `--input <file>` | Send this file to the serial port when the suite writes `SUITE WAITING FOR INPUT` |
 | `--show-output` | Show the serial output even when the suite passes |
+
+QEMU's serial port must be its standard input and output
+(`-serial stdio`). Its standard input is closed unless `--input` is
+given; then it's a pipe that stays open until QEMU exits, and the runner
+reads QEMU's output as it arrives so it can send the file when the cue
+comes.
 
 It exits 0 when the suite passed, 1 when it failed, 2 when QEMU couldn't
 start, and 64 for a wrong command line.
@@ -287,6 +304,12 @@ out.
 which feed serial output to the parser: output recorded from real kernels,
 and variations that should fail. When a kernel's output changes in a way
 the parser should notice, record the new output there.
+
+`Tests/TestRunnerTests` runs the runner's QEMU handling against bash
+scripts standing in for QEMU, checking that input is sent when a suite
+asks and not before, that standard input is closed without it, and that
+input nothing reads doesn't hold up a run. These tests need `bash` on
+`PATH`.
 
 It also runs `Tests/VersionScriptTests`, which makes throwaway Git
 repositories, commits to them, and checks what `tools/version.sh` prints.

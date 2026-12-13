@@ -7,6 +7,7 @@
 ///     TEST PASS <test>
 ///     TEST FAIL <test>: <message>
 ///     SUITE EXPECT PANIC <message prefix>
+///     SUITE WAITING FOR INPUT
 ///     SUITE DONE <passed>/<total>
 ///
 /// The platform starts after `SUITE START`, so a panic while reading what
@@ -106,6 +107,13 @@ struct TestContext {
         Console.write("SUITE EXPECT PANIC ")
         Console.write(message)
         Console.write("\n")
+    }
+
+    /// Tells the runner the suite is ready for its input, the `input` file
+    /// in the suite's folder, which it then sends to the serial port as
+    /// is. Call it once per suite, and only in a suite with that file.
+    func askForInput() {
+        Console.write("SUITE WAITING FOR INPUT\n")
     }
 
     mutating func expect(_ condition: Bool, _ message: StaticString) {

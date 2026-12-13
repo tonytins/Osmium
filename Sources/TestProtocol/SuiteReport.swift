@@ -8,6 +8,7 @@
 ///     TEST PASS <test>
 ///     TEST FAIL <test>: <message>
 ///     SUITE EXPECT PANIC <message prefix>
+///     SUITE WAITING FOR INPUT
 ///     SUITE DONE <passed>/<total>
 ///     KERNEL PANIC: <message>
 ///
@@ -20,6 +21,9 @@ public struct SuiteReport: Codable, Equatable, Sendable {
     public var tests: [TestResult] = []
     /// The panic message prefix announced with `SUITE EXPECT PANIC`.
     public var expectedPanic: String?
+    /// How many times the suite wrote `SUITE WAITING FOR INPUT`, which
+    /// tells the runner to send its input.
+    public var inputRequests = 0
     /// The message from `KERNEL PANIC:`, and the detail lines after it.
     public var panic: Panic?
     /// The counts from `SUITE DONE`.
@@ -66,8 +70,9 @@ public struct SuiteReport: Codable, Equatable, Sendable {
     }
 
     /// Reads a test kernel's serial output. `timedOut` says the runner had to
-    /// stop QEMU, which fails the suite whatever the output says.
-    public init(output: String, timedOut: Bool = false) {
+    /// stop QEMU, which fails the suite whatever the output says, and
+    /// `hasInput` that the suite has input for the runner to send.
+    public init(output: String, timedOut: Bool = false, hasInput: Bool = false) {
         var readingPanicDetails = false
 
         // The kernel ends lines with "\r\n", which Swift treats as one
@@ -91,6 +96,8 @@ public struct SuiteReport: Codable, Equatable, Sendable {
                 tests.append(Self.failedTest(from: rest))
             } else if let prefix = line.removingPrefix("SUITE EXPECT PANIC ") {
                 expectedPanic = String(prefix)
+            } else if line == InputCue.line {
+                inputRequests += 1
             } else if let counts = line.removingPrefix("SUITE DONE ") {
                 done = Self.counts(from: counts)
                 if done == nil {
@@ -104,7 +111,22 @@ public struct SuiteReport: Codable, Equatable, Sendable {
             }
         }
 
+        checkInput(hasInput: hasInput)
         checkOutcome(timedOut: timedOut)
+    }
+
+    /// The runner sends a suite's input once, when the suite asks, so a
+    /// suite must ask exactly once if it has input, and never if not.
+    private mutating func checkInput(hasInput: Bool) {
+        if inputRequests > 0, !hasInput {
+            problems.append("The suite waited for input, but has no input file.")
+        }
+        if inputRequests > 1 {
+            problems.append("The suite waited for input \(inputRequests) times, but the runner sends it once.")
+        }
+        if hasInput, inputRequests == 0 {
+            problems.append("The suite has an input file, but never waited for input.")
+        }
     }
 
     private static func failedTest(from rest: Substring) -> TestResult {

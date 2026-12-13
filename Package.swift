@@ -30,6 +30,12 @@ let package = Package(
             name: "TestProtocolTests",
             dependencies: ["TestProtocol"],
         ),
+        // Runs QEMURun against shell scripts standing in for QEMU, to check
+        // when input is sent.
+        .testTarget(
+            name: "TestRunnerTests",
+            dependencies: ["TestRunner"],
+        ),
         // Runs tools/version.sh, which the Makefile uses, against
         // throwaway Git repositories.
         .testTarget(name: "VersionScriptTests"),
