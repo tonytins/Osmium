@@ -96,6 +96,15 @@ extension Platform {
     static func interruptSelf() {
         GIC.sendToSelf(0)
     }
+
+    /// The software-generated interrupt `sendTestInterrupt()` sends.
+    static let testInterruptID: UInt32 = 1
+
+    /// Sends this core the interrupt `TestInterrupt.handler` handles,
+    /// software-generated interrupt 1, standing in for a device's.
+    static func sendTestInterrupt() {
+        GIC.sendToSelf(testInterruptID)
+    }
     #endif
 }
 
@@ -126,6 +135,13 @@ func handleInterrupt() {
         Threads.preemptIfDue()
         return
     }
+    #if KERNEL_TESTS
+    if id == Platform.testInterruptID, let handler = TestInterrupt.handler {
+        handler()
+        GIC.endInterrupt(acknowledged)
+        return
+    }
+    #endif
     panic("Unexpected interrupt") {
         Console.write("  interrupt ID ")
         Console.write(decimal: UInt(id))

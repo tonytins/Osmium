@@ -56,6 +56,7 @@ PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStack: panicked as expected (Data abort)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS Blocking: 7 of 7 tests passed
+PASS BoundedQueue: 8 of 8 tests passed
 PASS BootMemory: 9 of 9 tests passed
 PASS DeviceTree: 31 of 31 tests passed
 PASS Faults: panicked as expected (Data abort)

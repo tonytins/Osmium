@@ -71,6 +71,16 @@ extension Platform {
     static func interruptSelf() {
         mmio_write32(localAPIC + interruptCommand, (0b01 << 18) | 64)
     }
+
+    /// The vector `sendTestInterrupt()` sends.
+    static let testInterruptVector: UInt = 65
+
+    /// Sends this core the interrupt `TestInterrupt.handler` handles,
+    /// vector 65, through the ICR as `interruptSelf()` does, standing in
+    /// for a device's.
+    static func sendTestInterrupt() {
+        mmio_write32(localAPIC + interruptCommand, (0b01 << 18) | UInt32(testInterruptVector))
+    }
     #endif
 }
 
@@ -99,6 +109,13 @@ func handleInterrupt(vector: UInt) {
         Threads.preemptIfDue()
         return
     }
+    #if KERNEL_TESTS
+    if vector == Platform.testInterruptVector, let handler = TestInterrupt.handler {
+        handler()
+        Platform.endInterrupt()
+        return
+    }
+    #endif
     panic("Unexpected interrupt") {
         Console.write("  vector ")
         Console.write(decimal: vector)

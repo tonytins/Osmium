@@ -28,6 +28,7 @@ PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStack: panicked as expected (Data abort)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS Blocking: 7 of 7 tests passed
+PASS BoundedQueue: 8 of 8 tests passed
 PASS BootMemory: 9 of 9 tests passed
 PASS DeviceTree: 31 of 31 tests passed
 PASS Faults: panicked as expected (Data abort)
@@ -116,6 +117,7 @@ The harness, in `Kernel/Testing/Testing.swift`:
 | `TextCapture` | Collects up to 32 bytes of output, such as a formatter's, to compare |
 | `context.memory` | The `BootMemory` `Platform.start(bootArgument:)` read when the suite booted |
 | `context.reachable` | The RAM `mapMemory` made reachable when the suite booted |
+| `TestInterrupt.handler` | A C function the interrupt `Platform.sendTestInterrupt()` sends runs, so a suite can run code in an interrupt handler; while it's nil, that interrupt panics as unexpected |
 
 A test kernel starts the platform just after `SUITE START`, so a panic
 while reading what the boot loader passed, such as a bad device tree, fails
@@ -132,6 +134,10 @@ and wait for a state, by yielding or joining, rather than expect it after
 a single yield. A suite that checks only the switches threads ask for
 can call `Platform.stopTimer()` first, as `Threads` does, so nothing
 preempts it, but then it can't sleep.
+
+To check that code run in an interrupt never allocates, compare
+`heap.allocations`, which counts the heap's allocations, before and
+after it, as the `BoundedQueue` suite does.
 
 In a test kernel, every interrupt starts by overwriting every register a
 function may change (`scramble_caller_saved_registers` in `Boot.S`), so a

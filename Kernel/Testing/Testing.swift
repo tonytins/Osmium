@@ -34,6 +34,14 @@ func kmain(_ bootArgument: UInt) -> Never {
     Platform.exitQEMU(status: run.failed == 0 ? 0 : 1)
 }
 
+/// An interrupt a suite sends itself with `Platform.sendTestInterrupt()`,
+/// standing in for a device's, so a suite can run code in an interrupt
+/// handler. While `handler` is nil, the interrupt panics as unexpected.
+/// A C function pointer, so calling it retains and releases nothing.
+enum TestInterrupt {
+    nonisolated(unsafe) static var handler: (@convention(c) () -> Void)?
+}
+
 /// Runs a suite's tests and reports each one.
 struct TestRun {
     private(set) var passed: UInt = 0

@@ -34,6 +34,11 @@ struct Heap {
     /// For each block size, the first page with a free block, or 0.
     private var pagesWithRoom: InlineArray<7, UInt> = .init(repeating: 0)
 
+    /// How many allocations the heap has made, so a test can check
+    /// that code meant never to allocate, such as an interrupt handler's,
+    /// doesn't.
+    private(set) var allocations: UInt = 0
+
     init() {}
 
     /// `size` bytes, aligned to `alignment` (a power of two), from
@@ -48,6 +53,7 @@ struct Heap {
             guard let address = pages.allocate(pages: max(count, 1), alignment: max(pageSize, UInt(alignment))) else {
                 return nil
             }
+            allocations &+= 1
             return UnsafeMutableRawPointer(bitPattern: address)
         }
 
@@ -79,6 +85,7 @@ struct Heap {
             if Int(header.pointee.used) == Self.capacity(blockSize) {
                 remove(page, sizeClass)
             }
+            allocations &+= 1
             return UnsafeMutableRawPointer(bitPattern: page + UInt(block * blockSize))
         }
         preconditionFailure("a page listed with room has no free block")

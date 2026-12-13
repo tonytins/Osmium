@@ -384,7 +384,11 @@ through them when that thread runs again. The end of interrupt has to
 come first: until it does, the GIC or the local APIC holds back other
 interrupts, the next tick included.
 
-The timer's interrupt is the only one expected. Any other panics with
+The timer's interrupt is the only one the real kernel expects. Test
+kernels also take one a suite sends itself, through
+`Platform.sendTestInterrupt()`, which runs `TestInterrupt.handler` so a
+suite can run code in an interrupt handler: software-generated
+interrupt 1 on aarch64, and vector 65 on x86_64. Any other panics with
 `KERNEL PANIC: Unexpected interrupt` and its GIC interrupt ID or vector,
 as the `UnexpectedInterrupt` suite checks by sending the core one, except
 spurious interrupts, which both controllers send by design and which are
@@ -452,7 +456,8 @@ A thread blocks by recording what it waits for in its own entry,
 than joining a queue, so waking means scanning the table's 17 entries
 and ending a blocked thread leaves nothing to tidy. It checks whether to
 block and blocks with interrupts off, so the wakeup can't land in
-between. There are two reasons for now:
+between. A woken thread checks again, since another may have got there
+first. There are three reasons for now:
 
 - `.time(tick)`, from `Clock.sleep`. Each tick, `Clock.tick()` calls
   `Threads.tick(now:)` in the timer's interrupt, which wakes every thread
@@ -461,6 +466,21 @@ between. There are two reasons for now:
   everything joining it, and so does detaching it, after which a joiner
   throws `ThreadError.notJoinable`. When several threads join one, the
   first to run gets how it ended, and the rest throw `noSuchThread`.
+- `.item(queue)`, from `BoundedQueue.take()`, described below.
+
+`BoundedQueue`, in `Kernel/Core/BoundedQueue.swift`, is a first-in,
+first-out queue of a fixed number of items, kept in place in a ring, that
+hands work from one thread, or an interrupt handler, to another. `add`
+never blocks or allocates: when the queue is full it returns false and
+the item is dropped, which suits input, where waiting isn't possible in
+an interrupt. It wakes every thread taking from the queue, and `take`
+blocks until there's an item. It's a class, so every user shares one
+queue and a waiting thread's reason names it by `ObjectIdentifier`.
+Making one allocates, so a queue an interrupt handler adds to must be
+made before that interrupt can arrive. The `BoundedQueue` suite checks
+the order, a full queue, blocking, several takers, and adds from the
+test interrupt, counting the heap's allocations to show it allocates
+nothing there.
 
 The same interrupt counts each tick against the thread that was
 running, which `Threads.ticksRun(of:)` reports, a measure of the

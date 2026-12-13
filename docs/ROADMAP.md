@@ -138,7 +138,7 @@ copied from it.
 - [x] Critical sections that turn interrupts off, around the heap and
   the console.
 - [x] `sleep` blocks the thread rather than resting the core.
-- [ ] A bounded queue a thread can block on, which an interrupt can add
+- [x] A bounded queue a thread can block on, which an interrupt can add
   to without allocating.
 - [ ] Ending another thread at once. What it allocated is leaked until
   apps have memory of their own.
@@ -218,6 +218,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | A bounded queue lands. `BoundedQueue<capacity, Element>` keeps its items in place, so `add` never blocks or allocates and an interrupt handler can use it, returning false when the queue is full; `take` blocks the thread, waiting for `WaitReason.item`, until there's an item. Test kernels gain an interrupt a suite can send itself, and the heap counts its allocations. A new `BoundedQueue` suite checks the order, a full queue, blocking, several takers, and adds from that interrupt without allocating. |
 | 2026-12-13 | minor | The timer preempts threads. Each gets a time slice from the policy, one tick with `RoundRobin`, and the timer's handler switches threads last, after its end of interrupt. The heap, the console, and the thread table's readers run in critical sections, and a panic disables interrupts first. A new `Preemption` suite checks that spinning threads share the core fairly, that sleepers wake on time, that registers survive, and that the heap stays intact under three allocating threads, which it doesn't without its critical sections. The `Threads` suite stops the timer, since it checks the switches threads ask for. |
 | 2026-12-13 | minor | Threads block. `Clock.sleep` blocks the running thread until its tick, which the timer's interrupt wakes, and `join` blocks until the thread ends, woken by its ending or by its being detached. The idle thread runs when every other thread is blocked, waiting with interrupts disabled so no wakeup is missed. Each tick is counted against the thread that was running, which `Threads.ticksRun(of:)` reports. A new `Blocking` suite checks them, and passed five runs in a row on both architectures. |
 | 2026-12-13 | minor | 0.3.2xx begins, with `GitVersion.txt` at `0.3.200`: the scaffolding for scheduling, then blocking, then preemption, then the bounded queue, then ending a thread. Which thread runs next, and for how long, is now a `SchedulingPolicy`, picked when the kernel is built as Haiku's scheduler modes are picked at run time, with `RoundRobin` built in. `withInterruptsDisabled` makes critical sections, a blocked thread will record what it waits for in its own entry, as Unix's sleep and wakeup do, and the idle thread starts at boot, in entry 1. The last thread that could run ending now panics with `No thread is left to run.`, in the `NoReadyThread` suite renamed `NoThreadLeft`, and a new `SchedulingPolicy` suite checks the policy and critical sections. |

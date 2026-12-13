@@ -23,6 +23,8 @@ enum WaitReason: Equatable {
     case ending(ThreadID)
     /// For `Clock.ticks` to reach this count, in `Clock.sleep`.
     case time(UInt)
+    /// For an item in this `BoundedQueue`, in its `take()`.
+    case item(ObjectIdentifier)
 }
 
 /// A thread, as `Threads.start(name:_:)` returns it. An entry in the table
@@ -113,8 +115,8 @@ struct ThreadName {
 /// slot `n - 1` of `StackPool`. Osmium runs on one core, so one thread at
 /// most is running.
 ///
-/// A thread runs until it calls `yield()`, blocks in `join(_:)` or
-/// `Clock.sleep`, ends, or its time slice runs out and the timer preempts
+/// A thread runs until it calls `yield()`, blocks in `join(_:)`,
+/// `Clock.sleep`, or `BoundedQueue.take()`, ends, or its time slice runs out and the timer preempts
 /// it. Which ready thread runs next, and for how long, is up to `Policy`.
 /// Entry 1 is the idle thread, which runs only when no other thread is
 /// ready, and rests the core.
@@ -423,17 +425,19 @@ enum Threads {
     }
 
     /// Blocks the running thread for `reason`, and runs another until
-    /// something wakes it. Interrupts must be disabled, and stay disabled
-    /// from checking whether to block to here, so the wakeup can't be
-    /// missed.
-    private static func block(_ reason: WaitReason) {
+    /// something wakes it with `wakeAll(_:)`. Interrupts must be disabled,
+    /// and stay disabled from checking whether to block to here, so the
+    /// wakeup can't be missed. The woken thread checks again, since
+    /// another may have got there first. Never call it in an interrupt
+    /// handler, or on the idle thread.
+    static func block(_ reason: WaitReason) {
         records[currentEntry].state = .blocked(reason)
         switchToNextReady()
     }
 
     /// Makes every thread blocked for `reason` ready. Interrupts must be
-    /// disabled.
-    private static func wakeAll(_ reason: WaitReason) {
+    /// disabled. Safe in an interrupt handler.
+    static func wakeAll(_ reason: WaitReason) {
         for index in 0..<capacity where records[index].state == .blocked(reason) {
             records[index].state = .ready
         }

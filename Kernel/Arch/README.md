@@ -80,6 +80,7 @@ choosing the folder is the choice of architecture.
   | `static func waitForTick()` | Waits for the next tick, and calls `timerIsntTicking()` if none comes within about ten ticks' time, measured without interrupts |
   | `static func exitQEMU(status: UInt8) -> Never` | Stops QEMU with an exit status; test kernels only |
   | `static func interruptSelf()` | Sends this core an interrupt that nothing handles; test kernels only |
+  | `static func sendTestInterrupt()` | Sends this core the interrupt whose handler runs `TestInterrupt.handler`, which `arch_interrupt` ends with an EOI; test kernels only |
   | `static func stopTimer()` | Stops the timer interrupting; test kernels only |
 
 If a folder is missing a member, the build fails with an error naming it.
