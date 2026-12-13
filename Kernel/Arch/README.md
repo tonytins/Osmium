@@ -36,7 +36,14 @@ choosing the folder is the choice of architecture.
   `fault_on_stack`, which moves the stack pointer to the given address and
   writes to the stack, for the `BadStack` suite, and also
   `scramble_caller_saved_registers` and `registers_survive_interrupts`,
-  for the `Timer` suite. It also defines
+  for the `Timer` suite, and `registers_survive_switch`, for the
+  `Threads` suite. For threads it provides `arch_switch_threads`, which
+  saves every register a function must keep, the floating-point mode
+  bits included, in a frame on the current stack, stores the stack
+  pointer, and returns into the thread whose frame is at the next one;
+  `arch_prepare_thread_stack`, which builds that frame for a thread that
+  hasn't run; and `thread_start`, where such a thread's first switch
+  returns to, which calls `thread_entry`. It also defines
   `boot_page_table`, the table `mapRAM` adds to, and `page_table_pool` to
   `page_table_pool_end`, zeroed 4 KiB tables for it, and
   `arch_page_tables_changed`, which makes added entries take effect.

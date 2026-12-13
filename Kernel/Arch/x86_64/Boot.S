@@ -477,6 +477,169 @@ registers_survive_interrupts:
     pop     %rbx
     ret
 
+// The frame a thread that isn't running keeps at the top of its stack:
+// everything the SysV ABI says a function must keep, which is rbx, rbp,
+// r12 to r15, MXCSR's and the x87 control word's mode bits, and the
+// return address, where arch_switch_threads returns to when the thread
+// runs again.
+//
+//   0: MXCSR (4 bytes), x87 control word (2 bytes)   8: r15   16: r14
+//   24: r13   32: r12   40: rbx   48: rbp   56: return address
+    .equ    SWITCH_FRAME, 64
+
+// void arch_switch_threads(uintptr_t *save_stack_pointer,
+//                          uintptr_t next_stack_pointer): push the frame,
+// store the stack pointer at save_stack_pointer, move to
+// next_stack_pointer, pop that thread's frame, and return into it. Call it
+// with interrupts disabled. Registers a function may change are already
+// saved by the caller, as for any call.
+    .section .text.arch_switch_threads, "ax"
+    .global arch_switch_threads
+arch_switch_threads:
+    push    %rbp
+    push    %rbx
+    push    %r12
+    push    %r13
+    push    %r14
+    push    %r15
+    sub     $8, %rsp
+    stmxcsr (%rsp)
+    fnstcw  4(%rsp)
+    mov     %rsp, (%rdi)
+
+    mov     %rsi, %rsp
+    ldmxcsr (%rsp)
+    fldcw   4(%rsp)
+    add     $8, %rsp
+    pop     %r15
+    pop     %r14
+    pop     %r13
+    pop     %r12
+    pop     %rbx
+    pop     %rbp
+    ret
+
+// uintptr_t arch_prepare_thread_stack(uintptr_t stack_top): build a frame
+// under stack_top for a thread that hasn't run, with every register zero,
+// this thread's MXCSR and x87 control word, and thread_start as the
+// return address, and return the stack pointer for arch_switch_threads to
+// move to. stack_top must be 16-byte aligned.
+    .section .text.arch_prepare_thread_stack, "ax"
+    .global arch_prepare_thread_stack
+arch_prepare_thread_stack:
+    lea     -SWITCH_FRAME(%rdi), %rax
+    movq    $0, (%rax)
+    stmxcsr (%rax)
+    fnstcw  4(%rax)
+    .irp    offset, 8, 16, 24, 32, 40, 48
+    movq    $0, \offset(%rax)
+    .endr
+    lea     thread_start(%rip), %rcx
+    mov     %rcx, 56(%rax)
+    ret
+
+// Where a new thread's first switch returns to, on its own stack, with
+// rsp at the stack's top, so 16-byte aligned for the call. rbp is zero,
+// so a backtrace stops here. thread_entry, in Threads.swift, runs the
+// thread and never returns.
+    .section .text.thread_start, "ax"
+thread_start:
+    call    thread_entry
+    jmp     arch_halt
+
+// uint64_t registers_survive_switch(uint64_t pattern, void (*yield)(void)):
+// fill rbx, rbp, and r12 to r15 with pattern plus the register's number,
+// set the rounding control in MXCSR (bits 14:13) and the x87 control word
+// (bits 11:10) to pattern's low two bits, call yield, and return 1 if
+// every one still holds what it was given, or 0 if not, for the Threads
+// suite. MXCSR and the control word are put back before returning. Only
+// test kernels call it, and --gc-sections drops it from the kernel.
+//
+// Its frame: 0: pattern   8: MXCSR to restore   12: control word to
+// restore   16: scratch MXCSR   20: scratch control word
+    .section .text.registers_survive_switch, "ax"
+    .global registers_survive_switch
+registers_survive_switch:
+    push    %rbx
+    push    %rbp
+    push    %r12
+    push    %r13
+    push    %r14
+    push    %r15
+    sub     $24, %rsp
+    mov     %rdi, (%rsp)
+    stmxcsr 8(%rsp)
+    fnstcw  12(%rsp)
+    mov     %edi, %ecx
+    and     $3, %ecx
+    mov     8(%rsp), %eax
+    and     $~(3 << 13), %eax
+    mov     %ecx, %edx
+    shl     $13, %edx
+    or      %edx, %eax
+    mov     %eax, 16(%rsp)
+    ldmxcsr 16(%rsp)
+    movzwl  12(%rsp), %eax
+    and     $~(3 << 10), %eax
+    mov     %ecx, %edx
+    shl     $10, %edx
+    or      %edx, %eax
+    mov     %ax, 20(%rsp)
+    fldcw   20(%rsp)
+    lea     1(%rdi), %rbx
+    lea     2(%rdi), %rbp
+    lea     12(%rdi), %r12
+    lea     13(%rdi), %r13
+    lea     14(%rdi), %r14
+    lea     15(%rdi), %r15
+    call    *%rsi
+    mov     (%rsp), %rdi
+    lea     1(%rdi), %rax
+    cmp     %rax, %rbx
+    jne     2f
+    lea     2(%rdi), %rax
+    cmp     %rax, %rbp
+    jne     2f
+    lea     12(%rdi), %rax
+    cmp     %rax, %r12
+    jne     2f
+    lea     13(%rdi), %rax
+    cmp     %rax, %r13
+    jne     2f
+    lea     14(%rdi), %rax
+    cmp     %rax, %r14
+    jne     2f
+    lea     15(%rdi), %rax
+    cmp     %rax, %r15
+    jne     2f
+    mov     %edi, %ecx
+    and     $3, %ecx
+    stmxcsr 16(%rsp)
+    mov     16(%rsp), %eax
+    shr     $13, %eax
+    and     $3, %eax
+    cmp     %ecx, %eax
+    jne     2f
+    fnstcw  20(%rsp)
+    movzwl  20(%rsp), %eax
+    shr     $10, %eax
+    and     $3, %eax
+    cmp     %ecx, %eax
+    jne     2f
+    mov     $1, %eax
+    jmp     3f
+2:  xor     %eax, %eax
+3:  ldmxcsr 8(%rsp)
+    fldcw   12(%rsp)
+    add     $24, %rsp
+    pop     %r15
+    pop     %r14
+    pop     %r13
+    pop     %r12
+    pop     %rbp
+    pop     %rbx
+    ret
+
     .section .rodata
 no_long_mode_message:
     .asciz  "KERNEL PANIC: This CPU doesn't support 64-bit long mode.\r\n"

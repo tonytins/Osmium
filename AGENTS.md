@@ -8,7 +8,7 @@ running on bare metal for `aarch64` and `x86_64` under QEMU.
 - `Kernel/Core/` holds portable Swift that every kernel shares: the console,
   number formatting, `panic`, the memory map, the readers for the device
   tree and PVH's `start_info`, mapping RAM, the page allocator, the
-  heap, the tick count, and the thread table and its stack pool.
+  heap, the tick count, and threads.
 - `Kernel/Arch/<arch>/` holds one architecture: `Boot.S`, `linker.ld`,
   `arch.mk`, `Platform.swift`, and `Exceptions.swift`. What each folder must
   provide is in [Kernel/Arch/README.md](Kernel/Arch/README.md). `ARCH` picks
@@ -18,8 +18,10 @@ running on bare metal for `aarch64` and `x86_64` under QEMU.
   fixtures (`Fixtures.S`, `Fixtures/`), and
   `Kernel/Tests/<Suite>/` holds one suite per folder. Each suite builds into
   its own test kernel.
-- `Kernel/Runtime/` holds the C library functions compiled code calls, and
-  `Kernel/Bridge.h` declares everything C and assembly give to Swift.
+- `Kernel/Runtime/` holds the C library functions compiled code calls,
+  and storage assembly needs at a fixed address, such as
+  `thread_stack_pointers`. `Kernel/Bridge.h` declares everything C and
+  assembly give to Swift.
 - `Sources/TestProtocol/` reads a test kernel's serial output and decides
   whether the suite passed. `Sources/TestRunner/` is `osmium-test`, which
   boots a test kernel in QEMU. `Tests/TestProtocolTests/` covers the parser.

@@ -119,7 +119,7 @@ copied from it.
 
 **0.3.1xx, threads**
 
-- [ ] A thread table of fixed size, so the scheduler, which runs in
+- [x] A thread table of fixed size, so the scheduler, which runs in
   interrupts, never allocates.
 - [ ] A context switch on each architecture, a start trampoline,
   `yield`, and the boot context as the idle thread.
@@ -216,6 +216,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | Threads switch, cooperatively, on both architectures. `Threads.start(_:)` runs a closure on a stack from the pool, and `Threads.yield()` runs the next ready thread, through `arch_switch_threads`, which keeps the registers a function must keep, d8 to d15 and FPCR on aarch64 and MXCSR and the x87 control word on x86_64 included, in a frame on the thread's stack. The thread table moves to static storage, so the boot allocates nothing for it. The `Threads` suite checks threads take turns and that registers survive a switch, and a new `NoReadyThread` suite checks the panic when the last ready thread ends. The idle thread moves to the next step, with freeing finished threads. |
 | 2026-12-13 | minor | 0.3, Rigil Kentaurus, is in development, and 0.3.1xx begins, with `GitVersion.txt` at `0.3.100`: the stack pool and the thread table, then switching threads, then names, `join`, and exit statuses. Each `linker.ld` lays out 16 thread stacks of 32 KiB, each over a guard page `Boot.S` leaves unmapped, and a stack overflow now says which stack ran out, which a new `ThreadStackGuard` suite checks for the pool. The boot thread is entry 0 of a fixed table, which a new `Threads` suite checks. |
 | 2026-12-13 | minor | 0.3, Rigil Kentaurus, gets its plan, by my decision, and stays considered: threads built for the coming desktop (names, `join` and exit statuses, ending a thread), preemptive scheduling with a blocking queue, input on the serial port, and a serial shell. The real keyboard moves to 0.4, Arcturus, beside the framebuffer. |
 | 2026-12-13 | minor | Uptime and `sleep` land, completing 0.2.4xx and with it 0.2, Canopus, now complete, not yet tagged. `Clock.uptime` counts milliseconds in 10 ms ticks, and `Clock.sleep(milliseconds:)` rests the core between ticks for at least the time asked. A new `Time` suite checks both, and the tick rate, against the generic timer's count or the PIT. |

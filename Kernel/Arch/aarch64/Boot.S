@@ -494,6 +494,153 @@ registers_survive_interrupts:
     ldp     x29, x30, [sp], #160
     ret
 
+// The frame a thread that isn't running keeps at the top of its stack:
+// everything the AAPCS64 says a function must keep, which is x19 to x29,
+// the return address in x30, the low halves of v8 to v15 (d8 to d15), and
+// FPCR, whose rounding and other mode bits callers rely on too. x30 is
+// where arch_switch_threads returns to when the thread runs again.
+//
+//   0: x19 x20   16: x21 x22   32: x23 x24   48: x25 x26   64: x27 x28
+//   80: x29 x30  96: d8 d9    112: d10 d11  128: d12 d13  144: d14 d15
+//   160: FPCR    168: unused, to keep sp 16-byte aligned
+    .equ    SWITCH_FRAME, 176
+
+// void arch_switch_threads(uintptr_t *save_stack_pointer,
+//                          uintptr_t next_stack_pointer): push the frame,
+// store the stack pointer at save_stack_pointer, move to
+// next_stack_pointer, pop that thread's frame, and return into it. Call it
+// with interrupts masked. Registers a function may change are already
+// saved by the caller, as for any call.
+    .section .text.arch_switch_threads, "ax"
+    .global arch_switch_threads
+arch_switch_threads:
+    sub     sp, sp, #SWITCH_FRAME
+    stp     x19, x20, [sp, #0]
+    stp     x21, x22, [sp, #16]
+    stp     x23, x24, [sp, #32]
+    stp     x25, x26, [sp, #48]
+    stp     x27, x28, [sp, #64]
+    stp     x29, x30, [sp, #80]
+    stp     d8, d9, [sp, #96]
+    stp     d10, d11, [sp, #112]
+    stp     d12, d13, [sp, #128]
+    stp     d14, d15, [sp, #144]
+    mrs     x9, fpcr
+    str     x9, [sp, #160]
+    mov     x9, sp
+    str     x9, [x0]
+
+    mov     sp, x1
+    ldr     x9, [sp, #160]
+    msr     fpcr, x9
+    ldp     d14, d15, [sp, #144]
+    ldp     d12, d13, [sp, #128]
+    ldp     d10, d11, [sp, #112]
+    ldp     d8, d9, [sp, #96]
+    ldp     x29, x30, [sp, #80]
+    ldp     x27, x28, [sp, #64]
+    ldp     x25, x26, [sp, #48]
+    ldp     x23, x24, [sp, #32]
+    ldp     x21, x22, [sp, #16]
+    ldp     x19, x20, [sp, #0]
+    add     sp, sp, #SWITCH_FRAME
+    ret
+
+// uintptr_t arch_prepare_thread_stack(uintptr_t stack_top): build a frame
+// under stack_top for a thread that hasn't run, with every register zero,
+// this thread's FPCR, and thread_start as the return address, and return
+// the stack pointer for arch_switch_threads to move to. stack_top must be
+// 16-byte aligned.
+    .section .text.arch_prepare_thread_stack, "ax"
+    .global arch_prepare_thread_stack
+arch_prepare_thread_stack:
+    sub     x0, x0, #SWITCH_FRAME
+    mov     x9, x0
+    mov     x10, #(SWITCH_FRAME / 16)
+1:  stp     xzr, xzr, [x9], #16
+    subs    x10, x10, #1
+    b.ne    1b
+    adrp    x9, thread_start
+    add     x9, x9, :lo12:thread_start
+    str     x9, [x0, #88]
+    mrs     x9, fpcr
+    str     x9, [x0, #160]
+    ret
+
+// Where a new thread's first switch returns to, on its own stack. x29 is
+// zero, so a backtrace stops here. thread_entry, in Threads.swift, runs
+// the thread and never returns.
+    .section .text.thread_start, "ax"
+thread_start:
+    bl      thread_entry
+    b       arch_halt
+
+// uint64_t registers_survive_switch(uint64_t pattern, void (*yield)(void)):
+// fill x19 to x28 and d8 to d15 with pattern plus the register's number,
+// set FPCR.RMode (bits 23:22) to pattern's low two bits, call yield, and
+// return 1 if every one still holds what it was given, or 0 if not, for
+// the Threads suite. FPCR is put back before returning. Only test kernels
+// call it, and --gc-sections drops it from the kernel.
+    .section .text.registers_survive_switch, "ax"
+    .global registers_survive_switch
+registers_survive_switch:
+    stp     x29, x30, [sp, #-176]!
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    stp     x27, x28, [sp, #80]
+    stp     d8, d9, [sp, #96]
+    stp     d10, d11, [sp, #112]
+    stp     d12, d13, [sp, #128]
+    stp     d14, d15, [sp, #144]
+    mrs     x9, fpcr
+    stp     x9, x0, [sp, #160]
+    .irp    n, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28
+    add     x\n, x0, #\n
+    .endr
+    .irp    n, 8, 9, 10, 11, 12, 13, 14, 15
+    add     x9, x0, #\n
+    fmov    d\n, x9
+    .endr
+    ldr     x9, [sp, #160]
+    bfi     x9, x0, #22, #2
+    msr     fpcr, x9
+    blr     x1
+    ldr     x10, [sp, #168]
+    .irp    n, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28
+    add     x9, x10, #\n
+    cmp     x\n, x9
+    b.ne    2f
+    .endr
+    .irp    n, 8, 9, 10, 11, 12, 13, 14, 15
+    fmov    x11, d\n
+    add     x9, x10, #\n
+    cmp     x11, x9
+    b.ne    2f
+    .endr
+    mrs     x9, fpcr
+    ubfx    x9, x9, #22, #2
+    and     x11, x10, #3
+    cmp     x9, x11
+    b.ne    2f
+    mov     x0, #1
+    b       3f
+2:  mov     x0, #0
+3:  ldr     x9, [sp, #160]
+    msr     fpcr, x9
+    ldp     d14, d15, [sp, #144]
+    ldp     d12, d13, [sp, #128]
+    ldp     d10, d11, [sp, #112]
+    ldp     d8, d9, [sp, #96]
+    ldp     x27, x28, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #176
+    ret
+
     .text
 // void arch_halt(void): mask interrupts and stop this core for good.
     .global arch_halt

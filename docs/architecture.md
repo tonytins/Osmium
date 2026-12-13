@@ -8,12 +8,12 @@ it doesn't do yet. For setup and commands, see
 
 | Path | Holds |
 | --- | --- |
-| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, the readers for the device tree and PVH's `start_info`, the page allocator, and the heap |
+| `Kernel/Core/` | Portable Swift every kernel shares: the console, number formatting, `panic`, the memory map, the readers for the device tree and PVH's `start_info`, the page allocator, the heap, the tick count, and threads |
 | `Kernel/Arch/<arch>/` | One architecture: `Boot.S`, `linker.ld`, `arch.mk`, `Platform.swift`, `Exceptions.swift` |
 | `Kernel/Main/` | `kmain` for the real kernel |
 | `Kernel/Testing/` | The test harness, with `kmain` for test kernels, and fixtures such as QEMU's device tree |
 | `Kernel/Tests/<Suite>/` | One test suite each |
-| `Kernel/Runtime/` | `memset`, `memcpy`, `memmove`, `memcmp`, `arc4random_buf`, and `ceil`, which compiled code calls |
+| `Kernel/Runtime/` | `memset`, `memcpy`, `memmove`, `memcmp`, `arc4random_buf`, and `ceil`, which compiled code calls, and `thread_stack_pointers`, which the thread switch needs at a fixed address |
 | `Kernel/Bridge.h` | Everything C and assembly give to Swift |
 | `Sources/`, `Tests/` | `osmium-test` and its tests, built with SwiftPM |
 
@@ -347,16 +347,6 @@ stack, or a thread stack by its slot in the pool. The `StackOverflow`
 suite checks the boot stack, and `ThreadStackGuard` the last slot in the
 pool.
 
-## Threads
-
-Threads are arriving in 0.3, and so far only their bookkeeping exists.
-`Kernel/Core/Threads.swift` keeps a table of 17 entries, fixed in size so
-the scheduler, which will run in interrupts, never allocates. Entry 0 is
-the boot thread, which `kmain` runs on, using the boot stack; `kmain`
-records it as running with `Threads.start()`. Each other entry will take
-a stack from the pool `linker.ld` lays out: 16 slots, each a 4 KiB guard
-page with a 32 KiB stack above it. Nothing switches threads yet.
-
 A panic that starts while another is being written halts without writing,
 so a console that faults can't loop forever. In a test kernel, a panic
 stops QEMU instead of halting.
@@ -427,6 +417,47 @@ more than the time needs, and lasts at least as long as asked and up to
 against the generic timer's count or the PIT, which don't depend on
 interrupts.
 
+## Threads
+
+`Kernel/Core/Threads.swift` keeps a table of 17 threads, in static
+storage rather than on the heap, so the scheduler, which will run in
+interrupts, never allocates, and the panic path doesn't depend on the
+heap. Entry 0 is the boot thread, which `kmain` runs on, using the boot
+stack, and records as running with `Threads.setUp()`. Entry `n` runs on
+slot `n - 1` of the pool `linker.ld` lays out: 16 slots, each a 4 KiB
+guard page with a 32 KiB stack above it.
+
+`Threads.start(_:)` takes a closure, prepares its stack, and marks it
+ready, or returns nil if every entry is taken. Switching is cooperative
+for now: a thread runs until it calls `Threads.yield()` or its closure
+returns, and `yield` runs the next ready thread in order round the
+table, coming back to the caller when its turn comes again.
+
+A thread that isn't running keeps a frame at the top of its stack with
+every register a function must keep, saved by `arch_switch_threads` in
+`Boot.S`, and the table keeps only its stack pointer, in
+`thread_stack_pointers` in `Kernel/Runtime/Threads.c`, since the switch
+writes it and needs an address that never moves.
+
+- **aarch64**: x19 to x29, x30 as the return address, d8 to d15, the low
+  halves of v8 to v15 the AAPCS64 says a function keeps, and FPCR, whose
+  rounding and other mode bits it keeps too. 176 bytes.
+- **x86_64**: rbx, rbp, r12 to r15, the return address, MXCSR, and the
+  x87 control word. 64 bytes.
+
+Everything else a function may change is already saved by the caller of
+`arch_switch_threads`, as for any call. Interrupts are off during the
+switch. A thread that hasn't run gets the same frame from
+`arch_prepare_thread_stack`, with `thread_start` as its return address,
+which calls `thread_entry` in Swift: it turns interrupts on, runs the
+closure, and ends the thread with `Threads.exit()`. A thread that ends
+when no other is ready panics with `KERNEL PANIC: No thread is ready to
+run.`, which only the boot thread can cause, since it's always ready
+while another thread runs. The `NoReadyThread` suite checks it, and the
+`Threads` suite checks that the registers survive a switch by running
+three threads that each fill them, and the rounding mode, with their own
+pattern before yielding to one another.
+
 ## Current limits
 
 - **One address space, mapped one to one.** RAM is mapped at its own
@@ -439,6 +470,10 @@ interrupts.
   below it unnoticed. An overflow of the exception stack during a panic
   halts without a message, like any panic during a panic.
 - **No second core.** Only the first core runs.
+- **Threads only switch when they yield.** Nothing preempts a thread, so
+  one that never calls `Threads.yield()` keeps the core. A thread that
+  ends keeps its entry and stack, so 16 threads can be started in all,
+  and there's no way yet to wait for one to end or read how it ended.
 - **One fixed tick rate.** The timer ticks 100 times a second, whether
   anything needs it or not, so nothing can wait for less than 10 ms, and
   `sleep` may last up to 10 ms longer than asked. `sleep` rests the core

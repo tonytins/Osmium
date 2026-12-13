@@ -87,6 +87,35 @@ static inline uintptr_t page_table_pool_end_address(void) {
 // Only for entries that were empty: changing or removing one needs more.
 void arch_page_tables_changed(void);
 
+// The thread table's size: the boot thread, and one thread for each stack
+// in the pool linker.ld lays out. Threads.capacity must match.
+#define THREAD_TABLE_CAPACITY 17
+
+// Each thread's stack pointer while it isn't running, which
+// arch_switch_threads writes. From Runtime/Threads.c.
+extern uintptr_t thread_stack_pointers[THREAD_TABLE_CAPACITY];
+
+static inline uintptr_t *thread_stack_pointers_address(void) {
+    return thread_stack_pointers;
+}
+
+// Switches threads: saves the registers a function must keep in a frame
+// on the current stack, stores the stack pointer at `save_stack_pointer`,
+// moves to `next_stack_pointer`, and returns into the thread whose frame
+// is there. Call it with interrupts disabled. From Boot.S.
+void arch_switch_threads(uintptr_t *save_stack_pointer, uintptr_t next_stack_pointer);
+
+// Builds the frame of a thread that hasn't run under `stack_top`, so
+// switching to the returned stack pointer starts it in thread_entry, in
+// Threads.swift. From Boot.S.
+uintptr_t arch_prepare_thread_stack(uintptr_t stack_top);
+
+// Fills the registers a function must keep, and the floating-point
+// rounding mode, from `pattern`, calls `yield`, and returns 1 if they all
+// survived, or 0 if not, for the Threads suite. From Boot.S; only test
+// kernels link it.
+uint64_t registers_survive_switch(uint64_t pattern, void (*yield)(void));
+
 // Moves the stack pointer to `stack_pointer` and writes to the stack, for
 // the BadStack suite. From Boot.S; only test kernels link it.
 _Noreturn void fault_on_stack(uintptr_t stack_pointer);
@@ -149,6 +178,18 @@ static inline void arch_enable_interrupts(void) {
     __asm__ volatile("msr daifclr, #2" : : : "memory");
 }
 
+// Masks IRQs and returns DAIF as it was, for arch_restore_interrupts.
+static inline uint64_t arch_disable_interrupts(void) {
+    uint64_t daif;
+    __asm__ volatile("mrs %0, daif\n\tmsr daifset, #2" : "=r"(daif) : : "memory");
+    return daif;
+}
+
+// Puts DAIF back as arch_disable_interrupts found it.
+static inline void arch_restore_interrupts(uint64_t daif) {
+    __asm__ volatile("msr daif, %0" : : "r"(daif) : "memory");
+}
+
 // Waits for an interrupt, or returns at once if one is already pending.
 static inline void arch_wait_for_interrupt(void) {
     __asm__ volatile("wfi" : : : "memory");
@@ -189,6 +230,22 @@ _Noreturn void arch_halt(void);
 // Sets RFLAGS.IF, so interrupts are delivered.
 static inline void arch_enable_interrupts(void) {
     __asm__ volatile("sti" : : : "memory");
+}
+
+// Clears RFLAGS.IF and returns RFLAGS as it was, for
+// arch_restore_interrupts.
+static inline uint64_t arch_disable_interrupts(void) {
+    uint64_t flags;
+    __asm__ volatile("pushfq\n\tpopq %0\n\tcli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+// Enables interrupts again if RFLAGS.IF (bit 9) was set when
+// arch_disable_interrupts ran.
+static inline void arch_restore_interrupts(uint64_t flags) {
+    if (flags & (1 << 9)) {
+        __asm__ volatile("sti" : : : "memory");
+    }
 }
 
 // Waits for an interrupt. Interrupts must be enabled, or it never returns.
