@@ -31,6 +31,7 @@ PASS Blocking: 7 of 7 tests passed
 PASS BoundedQueue: 8 of 8 tests passed
 PASS BootMemory: 9 of 9 tests passed
 PASS DeviceTree: 31 of 31 tests passed
+PASS Ending: 9 of 9 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS FragmentedMemory: panicked as expected (The usable memory splits into more than 16 ranges.)

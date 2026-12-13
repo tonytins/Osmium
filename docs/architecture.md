@@ -524,14 +524,23 @@ status, prepares the thread's stack, marks it ready, and returns a
 `ThreadID`, or throws `ThreadError.tableFull` if every entry is taken.
 An ID carries its entry's generation, which goes up each time the entry
 is reused, so an ID for a thread that's gone never names the one that
-took its place. Switching is cooperative for now: a thread runs until it
-calls `Threads.yield()`, `Threads.join(_:)`, or `Threads.exit(status:)`,
-or its closure returns, and the next ready thread runs, in order round
-the table.
+took its place. A thread runs until it calls `Threads.yield()`, blocks,
+ends, or the timer preempts it, as described below.
 
-A thread that ends records how it ended, `ThreadEnd.returned(status:)`,
-and keeps its entry until another thread calls `join`, which waits for
-it to end, by yielding for now, returns how it ended, and gives the
+A thread ends when its closure returns or it calls
+`Threads.exit(status:)`, recording `ThreadEnd.returned(status:)`, or
+when another thread ends it with `Threads.end(_:)`, recording
+`ThreadEnd.ended`. `end` works on a thread wherever it is, ready or
+blocked, since a blocked thread's reason is in its own entry, and wakes
+anything joining it. It refuses the boot thread and the idle thread,
+which never end, and the thread calling it, which uses `exit` instead.
+The ended thread never runs again, so what it allocated is leaked and
+what it held is never released, except the closure of a thread that
+hadn't started yet. The `Ending` suite checks ending busy, sleeping,
+joining, and queue-blocked threads, and the refusals.
+
+A thread that has ended keeps its entry until another thread calls
+`join`, which blocks until it ends, returns how it ended, and gives the
 entry back. A thread that nothing will join can be detached with
 `Threads.detach(_:)`, and then gives its entry back itself as it ends:
 on one core, with interrupts off, nothing can start a thread on its
@@ -590,6 +599,10 @@ pattern before yielding to one another.
   so 15 such threads fill the table.
   A thread that calls `Threads.exit(status:)` from inside other calls
   releases nothing those calls held.
+- **Ending a thread leaks.** A thread ended with `Threads.end(_:)` never
+  releases what it allocated or held, and a change it was making to
+  shared state outside a critical section stays half done, until apps
+  have memory and resources of their own to take back.
 - **One fixed tick rate.** The timer ticks 100 times a second, whether
   anything needs it or not, so nothing can wait for less than 10 ms, and
   `sleep` may last up to 10 ms longer than asked. `sleep` counts ticks

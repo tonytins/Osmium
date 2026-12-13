@@ -42,6 +42,8 @@ struct ThreadID: Equatable {
 enum ThreadEnd: Equatable {
     /// Its closure returned, or it called `Threads.exit(status:)`.
     case returned(status: Int)
+    /// Another thread ended it with `Threads.end(_:)`.
+    case ended
 }
 
 /// Why a thread operation couldn't be done.
@@ -55,6 +57,11 @@ enum ThreadError: Error, Equatable {
     /// The thread is detached, or is the boot thread, so nothing can join
     /// it.
     case notJoinable
+    /// A thread can't end itself with `Threads.end(_:)`; it calls
+    /// `Threads.exit(status:)` instead.
+    case endingItself
+    /// The thread is the boot thread or the idle thread, which never end.
+    case notEndable
 }
 
 /// A thread's name, up to 32 bytes of UTF-8 kept in place, so a panic can
@@ -121,8 +128,10 @@ struct ThreadName {
 /// Entry 1 is the idle thread, which runs only when no other thread is
 /// ready, and rests the core.
 ///
-/// A thread that ends keeps its entry, with how it ended, until another
-/// thread joins it. A detached thread gives its entry back as it ends.
+/// A thread ends when its closure returns, when it calls `exit(status:)`,
+/// or when another thread ends it with `end(_:)`. It keeps its entry,
+/// with how it ended, until another thread joins it. A detached thread
+/// gives its entry back as it ends.
 enum Threads {
     /// The boot thread, and one thread for each stack in the pool. The
     /// Threads suite checks it matches the pool in `linker.ld` and
@@ -384,6 +393,44 @@ enum Threads {
         }
         switchToNextReady()
         panic("An ended thread ran again.")
+    }
+
+    /// Ends `thread` at once, wherever it is: ready, or blocked in a sleep,
+    /// a join, or a queue, which it's taken off. Anything joining it is
+    /// woken, and gets `ThreadEnd.ended`; a detached thread gives its
+    /// entry back now. Ending a thread that has already ended does
+    /// nothing.
+    ///
+    /// The thread never runs again, so nothing it holds is released: what
+    /// it allocated is leaked, and a change it was making to shared state
+    /// outside a critical section is left half done. A thread that hasn't
+    /// started yet has its closure released.
+    static func end(_ thread: ThreadID) throws(ThreadError) {
+        try withInterruptsDisabled { () throws(ThreadError) in
+            guard let index = entry(of: thread) else {
+                throw .noSuchThread
+            }
+            guard index != boot.entry, index != idle.entry else {
+                throw .notEndable
+            }
+            // On one core, the running thread is the one calling.
+            guard index != currentEntry else {
+                throw .endingItself
+            }
+            guard records[index].state != .finished else {
+                return
+            }
+            // Not running, so its stack isn't in use, and its saved
+            // registers are never switched back to.
+            closures[index] = nil
+            wakeAll(.ending(thread))
+            if records[index].isDetached {
+                free(index)
+            } else {
+                records[index].end = .ended
+                records[index].state = .finished
+            }
+        }
     }
 
     /// Writes "  on thread <name>" as a panic's last line, once threads
