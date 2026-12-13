@@ -255,7 +255,7 @@ struct DeviceTree {
         guard let (node, cells) = try rootChild(where: { node in equals(node.name, nodeName) }) else {
             throw .consoleNotFound
         }
-        guard let reg = node.reg, let device = try Self.device(reg: reg, cells, compatible: node.compatible) else {
+        guard let reg = node.reg, let device = try Self.device(reg: reg, cells, node) else {
             throw .consoleHasNoAddress
         }
         return device
@@ -274,7 +274,7 @@ struct DeviceTree {
         guard let (node, cells) = try rootChild(where: { node in node.phandle == phandle }) else {
             throw .interruptControllerNotFound
         }
-        guard let reg = node.reg, let device = try Self.device(reg: reg, cells, compatible: node.compatible),
+        guard let reg = node.reg, let device = try Self.device(reg: reg, cells, node),
               device.secondRegisters != nil else {
             throw .interruptControllerHasNoAddress
         }
@@ -298,6 +298,9 @@ struct DeviceTree {
         var reg: UnsafeRawBufferPointer?
         var compatible = UnsafeRawBufferPointer(start: nil, count: 0)
         var phandle: UInt32?
+        var interrupts: UnsafeRawBufferPointer?
+        var interruptParent: UInt32?
+        var interruptCells: UInt32?
     }
 
     /// The first child of the root that `matches` accepts, and the root's
@@ -320,6 +323,12 @@ struct DeviceTree {
                     current.compatible = value
                 } else if equals(name, "phandle") {
                     current.phandle = try Self.cell(value)
+                } else if equals(name, "interrupts") {
+                    current.interrupts = value
+                } else if equals(name, "interrupt-parent") {
+                    current.interruptParent = try Self.cell(value)
+                } else if equals(name, "#interrupt-cells") {
+                    current.interruptCells = try Self.cell(value)
                 }
             case .endNode where depth == 1:
                 if found == nil, matches(current) {
@@ -336,12 +345,12 @@ struct DeviceTree {
         return (found, cells)
     }
 
-    /// A device from its `reg` and `compatible` values, or nil if `reg`
-    /// holds no range.
+    /// A device from its node's `reg` and other properties, or nil if
+    /// `reg` holds no range.
     private static func device(
         reg: UnsafeRawBufferPointer,
         _ cells: Cells,
-        compatible: UnsafeRawBufferPointer,
+        _ node: Node,
     ) throws(DeviceTreeError) -> Device? {
         var first: MemoryRange?
         var second: MemoryRange?
@@ -355,15 +364,34 @@ struct DeviceTree {
         guard let first else {
             return nil
         }
-        return Device(address: first.start, size: first.size, secondRegisters: second, compatible: compatible)
+        return Device(
+            address: first.start,
+            size: first.size,
+            secondRegisters: second,
+            phandle: node.phandle,
+            interrupts: node.interrupts,
+            interruptParent: node.interruptParent,
+            interruptCells: node.interruptCells,
+            compatible: node.compatible,
+        )
     }
 
-    /// A device's first two register ranges, and its `compatible` list.
+    /// A device's first two register ranges, its `compatible` list, and
+    /// what the reader needs of its interrupts.
     struct Device {
         let address: UInt
         let size: UInt
         /// The second range in its `reg`, if it has one.
         let secondRegisters: MemoryRange?
+        let phandle: UInt32?
+        /// Its `interrupts` property, in its interrupt parent's format.
+        let interrupts: UnsafeRawBufferPointer?
+        /// Its own `interrupt-parent`, if it names one rather than using
+        /// the root's.
+        let interruptParent: UInt32?
+        /// For an interrupt controller, how many cells its children's
+        /// `interrupts` take for each interrupt.
+        let interruptCells: UInt32?
         fileprivate let compatible: UnsafeRawBufferPointer
 
         /// Whether `name` is one of the strings in the device's
@@ -596,6 +624,10 @@ enum DeviceTreeError: Error, Equatable {
     case interruptControllerHasNoAddress
     case interruptControllerNotCompatible
     case interruptControllerOutOfReach
+    case consoleHasNoInterrupt
+    case consoleInterruptParentUnsupported
+    case unsupportedInterruptCells
+    case consoleInterruptUnsupported
 
     var message: StaticString {
         switch self {
@@ -625,8 +657,21 @@ enum DeviceTreeError: Error, Equatable {
         case .interruptControllerHasNoAddress: "The interrupt controller's reg doesn't have two ranges, for a GICv2's distributor and CPU interface."
         case .interruptControllerNotCompatible: "The interrupt controller isn't a GICv2, the only one Osmium has a driver for."
         case .interruptControllerOutOfReach: "The interrupt controller's registers aren't inside the device memory the kernel maps at boot."
+        case .consoleHasNoInterrupt: "The stdout-path node has no interrupts property, so it can't say when input arrives."
+        case .consoleInterruptParentUnsupported: "The stdout-path node names an interrupt-parent other than the root's, which Osmium doesn't follow."
+        case .unsupportedInterruptCells: "The interrupt controller's #interrupt-cells isn't 3, as a GIC's are."
+        case .consoleInterruptUnsupported: "The console's interrupt isn't a GIC shared peripheral interrupt, triggered on a rising edge or a high level."
         }
     }
+}
+
+/// A GIC interrupt a device raises, from its `interrupts` property.
+struct DeviceInterrupt: Equatable {
+    /// The GIC's interrupt ID.
+    let id: UInt32
+    /// Whether it's raised on a rising edge, rather than for as long as
+    /// the line is high.
+    let isEdgeTriggered: Bool
 }
 
 /// What a device tree says the machine has.
@@ -634,6 +679,8 @@ struct MachineDescription {
     let memory: BootMemory
     /// The console's register address.
     let consoleAddress: UInt
+    /// The interrupt the console raises.
+    let consoleInterrupt: DeviceInterrupt
     /// The interrupt controller's first two register ranges: a GICv2's
     /// distributor and CPU interface.
     let interruptController: (first: MemoryRange, second: MemoryRange)
@@ -674,8 +721,48 @@ func readMachine(deviceTreeAt address: UInt, _ requirements: MachineRequirements
           DeviceTree.fits(second.start, count: second.size, in: requirements.devices) else {
         throw .interruptControllerOutOfReach
     }
+    let interrupt = try consoleInterrupt(console, controller)
     let memory = BootMemory(ram: try tree.memory(), reserved: try tree.reservations())
-    return MachineDescription(memory: memory, consoleAddress: console.address, interruptController: (first, second))
+    return MachineDescription(
+        memory: memory,
+        consoleAddress: console.address,
+        consoleInterrupt: interrupt,
+        interruptController: (first, second),
+    )
+}
+
+/// The first interrupt in `console`'s `interrupts`, read as the GIC
+/// binding has it: three cells of type (0 for a shared peripheral
+/// interrupt), number, and flags, whose low four bits are the trigger
+/// (1 for a rising edge, 4 for a high level).
+private func consoleInterrupt(
+    _ console: DeviceTree.Device,
+    _ controller: DeviceTree.Device,
+) throws(DeviceTreeError) -> DeviceInterrupt {
+    guard let interrupts = console.interrupts, interrupts.count >= 12 else {
+        throw .consoleHasNoInterrupt
+    }
+    if let parent = console.interruptParent, parent != controller.phandle {
+        throw .consoleInterruptParentUnsupported
+    }
+    guard controller.interruptCells == 3 else {
+        throw .unsupportedInterruptCells
+    }
+    let cell = { (index: Int) -> UInt32 in
+        var value: UInt32 = 0
+        for byte in 0..<4 {
+            value = value << 8 | UInt32(interrupts[index * 4 + byte])
+        }
+        return value
+    }
+    let type = cell(0)
+    let number = cell(1)
+    let trigger = cell(2) & 0xF
+    // Shared peripheral interrupts are IDs 32 to 1019.
+    guard type == 0, number < 988, trigger == 1 || trigger == 4 else {
+        throw .consoleInterruptUnsupported
+    }
+    return DeviceInterrupt(id: number + 32, isEdgeTriggered: trigger == 1)
 }
 
 /// Reads the machine as `readMachine` does, and panics, saying why, if it

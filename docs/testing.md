@@ -24,6 +24,7 @@ every suite even after one fails. It fails if any suite did.
 ```
 PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
 PASS BadHeapFree: panicked as expected (Can't free this heap memory.)
+PASS BadInterruptRoute: panicked as expected (Can't route a device's interrupt.)
 PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStack: panicked as expected (Data abort)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
@@ -31,12 +32,13 @@ PASS Blocking: 7 of 7 tests passed
 PASS BoundedQueue: 8 of 8 tests passed
 PASS BootMemory: 9 of 9 tests passed
 PASS ConsoleInput: 4 of 4 tests passed
-PASS DeviceTree: 31 of 31 tests passed
+PASS DeviceTree: 33 of 33 tests passed
 PASS Ending: 9 of 9 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS FragmentedMemory: panicked as expected (The usable memory splits into more than 16 ranges.)
 PASS Heap: 9 of 9 tests passed
+PASS InterruptRouting: 4 of 4 tests passed
 PASS NoThreadLeft: panicked as expected (No thread is left to run.)
 PASS OutOfMemory: panicked as expected (Out of memory.)
 PASS PageAllocator: 10 of 10 tests passed
@@ -159,7 +161,7 @@ A suite that reads the serial port puts what to send in an `input` file in
 its folder, and calls `context.askForInput()` once it's ready to receive:
 a byte sent before then may be lost. `make test` passes the file to
 `osmium-test` with `--input`, which sends it as is, every byte, with no
-escapes, once the suite asks. A suite fails if it asks without an
+escapes, once the suite asks. Lines end in `\n`, as on Unix. A suite fails if it asks without an
 `input` file, asks more than once, or has one and never asks.
 
 ### Fixtures
@@ -172,6 +174,7 @@ in its own section, so the linker drops what a suite doesn't use.
 | --- | --- |
 | `fixture_virt_dtb_address()`, `fixture_virt_dtb_size()` | QEMU's device tree for `-M virt -cpu cortex-a72 -m 128M`, from `Fixtures/virt.dtb` |
 | `fixture_reserved_dtb_address()`, `fixture_reserved_dtb_size()` | A small device tree with a `/memreserve/` entry and `/reserved-memory` children, compiled from `Fixtures/reserved.dts` |
+| `fixture_interrupts_dtb_address()`, `fixture_interrupts_dtb_size()` | A small device tree with UARTs whose interrupts differ, compiled from `Fixtures/interrupts.dts` |
 | `fixture_pvh_start_info_address()`, `fixture_pvh_start_info_size()` | QEMU's PVH `start_info` and its nine-entry memory map for `-M q35 -m 128M`, written out in `Fixtures.S` |
 | `fixture_scratch_address()`, `fixture_scratch_size()` | 16 KiB of zeroed memory, for a copy of a fixture a test changes |
 
@@ -189,7 +192,8 @@ dtc -I dtb -O dtb virt.dtb -o Kernel/Testing/Fixtures/virt.dtb
 8 KiB. The `start_info` fixture was read with lldb, stopped at `kmain` in
 `make debug ARCH=x86_64`: `start_info` is at the address in `rdi`, and
 its memory map at `memmap_paddr`, 40 bytes in. After changing
-`reserved.dts`, compile it again with
+`reserved.dts` or `interrupts.dts`, compile it again with `dtc`, as for
+`reserved.dts`:
 `dtc -I dts -O dtb Kernel/Testing/Fixtures/reserved.dts -o Kernel/Testing/Fixtures/reserved.dtb`.
 
 A test reports only its first failure. Keep in mind:

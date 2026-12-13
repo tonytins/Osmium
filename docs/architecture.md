@@ -111,11 +111,15 @@ reading it. From the tree it takes:
   a full path to a child of the root and compatible with `arm,pl011`.
   Output moves to that UART's address once it's read. Until then, it uses
   `0x09000000`, where `virt` puts it, so an earlier panic is still seen.
+  Its first interrupt, in its `interrupts` property, must be on the root's
+  interrupt controller, in the GIC's three cells, and a shared peripheral
+  interrupt triggered on a rising edge or a high level: `<0 1 4>` on
+  `virt`, which is GIC ID 33, level-triggered.
 - **The interrupt controller**: the node whose `phandle` matches the root's
   `interrupt-parent`, which must be a child of the root, compatible with
   `arm,cortex-a15-gic` (a GICv2), and have two register ranges: the
   distributor at `0x08000000` and the CPU interface at `0x08010000` on
-  `virt`.
+  `virt`. Its `#interrupt-cells` must be 3.
 
 Anything it can't read, or can't read safely, such as an alias in
 `stdout-path` or a newer incompatible format, stops the kernel with
@@ -247,7 +251,8 @@ loader reported, before the page allocator starts:
 
 On x86_64, `Platform.start` also maps the 2 MiB page holding the local
 APIC's registers, uncached, at the address in the `IA32_APIC_BASE` MSR
-(`0xFEE00000` on QEMU), and keeps it in `Platform.localAPIC`.
+(`0xFEE00000` on QEMU), and keeps it in `Platform.localAPIC`, and the
+2 MiB page holding the I/O APIC's, at `0xFEC00000`.
 
 RAM that isn't mapped, at the partial 2 MiB page ending a range or past
 the limit, is reported at boot. On x86_64 with `-m 5000M`:
@@ -361,12 +366,24 @@ runs with interrupts on.
 
 - **aarch64**: the GICv2 the device tree names. Every interrupt is
   disabled and cleared and given the same priority, then the distributor
-  and the CPU interface are turned on, and `PSTATE.I` is cleared.
+  and the CPU interface are turned on. The console's interrupt is
+  configured with its trigger, sent to this core, and enabled, and
+  `PSTATE.I` is cleared.
 - **x86_64**: SeaBIOS leaves the legacy 8259 PICs sending their timer on
   vector 8, where the CPU's double fault is, so they're moved to vectors 32
   to 47 and masked, and the local APIC's LINT0 pin, which carries them, is
-  masked too. The local APIC is turned on with spurious vector 255, and
-  `sti` enables interrupts.
+  masked too. The local APIC is turned on with spurious vector 255. The
+  I/O APIC, at q35's `0xFEC00000`, takes the PC's device interrupt lines;
+  its version register must read 0x10 to 0x20, with at least 16 lines.
+  COM1's ISA line, 4, is sent to vector 80 on this core, edge-triggered
+  and active high, as ISA lines are. Then `sti` enables interrupts.
+
+Routing an interrupt the controller doesn't have, or finding no I/O
+APIC, stops the kernel with `KERNEL PANIC: Can't route a device's
+interrupt.` and a line saying which, as the `BadInterruptRoute` suite
+checks. The `InterruptRouting` suite checks the console's interrupt as
+each controller holds it. The UARTs raise nothing yet, since their
+receive interrupts are off.
 
 Each architecture sends every interrupt to `arch_interrupt` in its
 `Interrupts.swift`, on the stack of the code it interrupted, with
@@ -619,8 +636,9 @@ pattern before yielding to one another.
   stopped after the boot checked it, a sleep would never end. The
   x86_64 timer is measured once at boot, against QEMU's PIT; a machine
   without one stops with a panic saying the PIT didn't finish.
-- **QEMU only.** The power-off methods, x86_64's COM1, and the load
-  addresses are QEMU's `virt` and `q35` machines. Nothing has run on real
+- **QEMU only.** The power-off methods, x86_64's COM1, the I/O APIC's
+  address and COM1's line on it, which ACPI's MADT would give, and the
+  load addresses are QEMU's `virt` and `q35` machines. Nothing has run on real
   hardware, and there's no ACPI parsing.
 - **No allocation before the page allocator, during a panic, or in an
   interrupt.** Code that runs before `kmain` sets up `pageAllocator`, the

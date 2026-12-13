@@ -9,6 +9,10 @@ enum Platform {
     /// panic before then can still be reported.
     nonisolated(unsafe) private static var uartAddress: UInt = 0x0900_0000
 
+    /// The interrupt the console's UART raises, from the device tree.
+    /// `start` sets it, and `startInterrupts` routes it.
+    nonisolated(unsafe) private(set) static var consoleInterrupt = DeviceInterrupt(id: 0, isEdgeTriggered: false)
+
     /// The RAM Boot.S's boot map covers: the first 1 GiB of RAM on QEMU's
     /// virt machine, except the stacks' guard pages inside the kernel
     /// image. The map is an identity map, so these are also the virtual
@@ -42,6 +46,7 @@ enum Platform {
             ),
         )
         uartAddress = machine.consoleAddress
+        consoleInterrupt = machine.consoleInterrupt
         GIC.distributor = machine.interruptController.first.start
         GIC.cpuInterface = machine.interruptController.second.start
         return machine.memory

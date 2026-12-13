@@ -152,6 +152,16 @@ static inline size_t fixture_reserved_dtb_size(void) {
     return (size_t)(fixture_reserved_dtb_end - fixture_reserved_dtb);
 }
 
+static inline uintptr_t fixture_interrupts_dtb_address(void) {
+    extern char fixture_interrupts_dtb[];
+    return (uintptr_t)fixture_interrupts_dtb;
+}
+
+static inline size_t fixture_interrupts_dtb_size(void) {
+    extern char fixture_interrupts_dtb[], fixture_interrupts_dtb_end[];
+    return (size_t)(fixture_interrupts_dtb_end - fixture_interrupts_dtb);
+}
+
 static inline uintptr_t fixture_pvh_start_info_address(void) {
     extern char fixture_pvh_start_info[];
     return (uintptr_t)fixture_pvh_start_info;

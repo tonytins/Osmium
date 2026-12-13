@@ -16,6 +16,8 @@ enum GIC {
     private static let clearEnable: UInt = 0x180             // GICD_ICENABLERn
     private static let clearPending: UInt = 0x280            // GICD_ICPENDRn
     private static let priority: UInt = 0x400                // GICD_IPRIORITYRn
+    private static let targets: UInt = 0x800                 // GICD_ITARGETSRn
+    private static let configuration: UInt = 0xC00           // GICD_ICFGRn
     private static let softwareInterrupt: UInt = 0xF00       // GICD_SGIR
 
     // CPU interface registers.
@@ -57,6 +59,55 @@ enum GIC {
         mmio_read32(cpuInterface + acknowledge)
     }
 
+    /// How many interrupt IDs the GIC has: 32 * (GICD_TYPER.ITLinesNumber
+    /// + 1), at most 1020.
+    static var lineCount: UInt32 {
+        min(32 * ((mmio_read32(distributor + controllerType) & 0x1F) + 1), 1020)
+    }
+
+    /// Sends shared peripheral interrupt `interrupt` to this core, with
+    /// its trigger, and enables it. Returns false, changing nothing, if
+    /// it isn't a shared peripheral interrupt the GIC has.
+    static func route(_ interrupt: DeviceInterrupt) -> Bool {
+        let id = interrupt.id
+        guard id >= 32, id < lineCount else {
+            return false
+        }
+        // GICD_ICFGRn: two bits per interrupt, sixteen to a register; the
+        // upper bit of each pair set means edge-triggered (section 4.3.13).
+        let configurationRegister = distributor + configuration + UInt(id / 16) * 4
+        let edgeBit: UInt32 = 1 << ((id % 16) * 2 + 1)
+        let current = mmio_read32(configurationRegister)
+        mmio_write32(configurationRegister, interrupt.isEdgeTriggered ? current | edgeBit : current & ~edgeBit)
+        // GICD_ITARGETSRn: one byte per interrupt, four to a register, each
+        // bit a CPU interface; bit 0 is this core's (section 4.3.12). A GIC
+        // that serves one core makes these read as zero and ignores
+        // writes, sending everything to that core, as QEMU's does.
+        let targetRegister = distributor + targets + UInt(id / 4) * 4
+        let shift = (id % 4) * 8
+        let targetBits = mmio_read32(targetRegister) & ~(0xFF << shift)
+        mmio_write32(targetRegister, targetBits | (1 << shift))
+        enable(id)
+        return true
+    }
+
+    #if KERNEL_TESTS
+    /// Whether interrupt `id` is enabled, from GICD_ISENABLERn.
+    static func isEnabled(_ id: UInt32) -> Bool {
+        mmio_read32(distributor + setEnable + UInt(id / 32) * 4) & (1 << (id % 32)) != 0
+    }
+
+    /// The CPU interfaces interrupt `id` goes to, from GICD_ITARGETSRn.
+    static func targetsOf(_ id: UInt32) -> UInt32 {
+        (mmio_read32(distributor + targets + UInt(id / 4) * 4) >> ((id % 4) * 8)) & 0xFF
+    }
+
+    /// Whether interrupt `id` is edge-triggered, from GICD_ICFGRn.
+    static func isEdgeTriggered(_ id: UInt32) -> Bool {
+        mmio_read32(distributor + configuration + UInt(id / 16) * 4) & (1 << ((id % 16) * 2 + 1)) != 0
+    }
+    #endif
+
     /// Lets interrupt `id` through to this core.
     static func enable(_ id: UInt32) {
         mmio_write32(distributor + setEnable + UInt(id / 32) * 4, 1 << (id % 32))
@@ -79,10 +130,26 @@ enum GIC {
 }
 
 extension Platform {
-    /// Sets up the GIC and unmasks IRQs. Call it once, after `start`.
+    /// Sets up the GIC, routes the console's interrupt to this core, and
+    /// unmasks IRQs. Call it once, after `start`. Until the console's
+    /// receive interrupt is turned on, the UART raises none.
     static func startInterrupts() {
         GIC.start()
+        routeDeviceInterrupt(consoleInterrupt)
         arch_enable_interrupts()
+    }
+
+    /// Routes `interrupt` to this core, or panics saying why it can't.
+    static func routeDeviceInterrupt(_ interrupt: DeviceInterrupt) {
+        guard GIC.route(interrupt) else {
+            panic("Can't route a device's interrupt.") {
+                Console.write("  GIC interrupt ID ")
+                Console.write(decimal: UInt(interrupt.id))
+                Console.write(" isn't a shared peripheral interrupt this GIC has; it has ")
+                Console.write(decimal: UInt(GIC.lineCount))
+                Console.write(" IDs\n")
+            }
+        }
     }
 
     /// Waits until an interrupt arrives, with `wfi`.

@@ -52,6 +52,7 @@ Nothing left to do. Powering off.
 ```
 PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
 PASS BadHeapFree: panicked as expected (Can't free this heap memory.)
+PASS BadInterruptRoute: panicked as expected (Can't route a device's interrupt.)
 PASS BadPageFree: panicked as expected (Can't free these pages.)
 PASS BadStack: panicked as expected (Data abort)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
@@ -59,12 +60,13 @@ PASS Blocking: 7 of 7 tests passed
 PASS BoundedQueue: 8 of 8 tests passed
 PASS BootMemory: 9 of 9 tests passed
 PASS ConsoleInput: 4 of 4 tests passed
-PASS DeviceTree: 31 of 31 tests passed
+PASS DeviceTree: 33 of 33 tests passed
 PASS Ending: 9 of 9 tests passed
 PASS Faults: panicked as expected (Data abort)
 PASS Formatting: 5 of 5 tests passed
 PASS FragmentedMemory: panicked as expected (The usable memory splits into more than 16 ranges.)
 PASS Heap: 9 of 9 tests passed
+PASS InterruptRouting: 4 of 4 tests passed
 PASS NoThreadLeft: panicked as expected (No thread is left to run.)
 PASS OutOfMemory: panicked as expected (Out of memory.)
 PASS PageAllocator: 10 of 10 tests passed

@@ -74,7 +74,7 @@ choosing the folder is the choice of architecture.
   | `static func write(_ byte: UInt8)` | Writes one byte to the serial port |
   | `static func powerOff() -> Never` | Turns the machine off |
   | `static func halt() -> Never` | Stops the current core for good |
-  | `static func startInterrupts()` | Sets up the interrupt controller and enables interrupts. Called once, after the page allocator is set up |
+  | `static func startInterrupts()` | Sets up the interrupt controller, routes the console UART's interrupt to this core, and enables interrupts. Called once, after the page allocator is set up |
   | `static func waitForInterrupt()` | Waits until an interrupt arrives (`wfi`, `hlt`) |
   | `static func startTimer(ticksPerSecond: UInt)` | Starts a timer whose interrupt calls `Clock.tick()` that often, then calls `waitForTick()`. Called once, after `startInterrupts()` |
   | `static func waitForTick()` | Waits for the next tick, and calls `timerIsntTicking()` if none comes within about ten ticks' time, measured without interrupts |

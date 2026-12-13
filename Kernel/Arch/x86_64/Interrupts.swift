@@ -1,3 +1,80 @@
+/// The I/O APIC, which takes the PC's device interrupt lines and sends each
+/// to a local APIC as a vector. Registers are from Intel's 82093AA I/O
+/// APIC datasheet: an index register (IOREGSEL, offset 0x00) picks one of
+/// its registers, which a window (IOWIN, offset 0x10) reads and writes.
+enum IOAPIC {
+    /// Where q35, like most PCs, puts the I/O APIC. Other machines say in
+    /// ACPI's MADT, which Osmium doesn't read yet.
+    static let base: UInt = 0xFEC0_0000
+
+    private static let select: UInt = 0x00                   // IOREGSEL
+    private static let window: UInt = 0x10                   // IOWIN
+    private static let versionRegister: UInt32 = 0x01        // IOAPICVER
+    /// The redirection table, two registers per line from 0x10.
+    private static let redirectionTable: UInt32 = 0x10
+
+    /// The ISA interrupt lines a PC wires to the I/O APIC's first 16
+    /// inputs. ACPI's MADT can override one; QEMU overrides only the
+    /// timer's, line 0.
+    static let com1Line: UInt32 = 4
+
+    /// IOAPICVER's version, bits 7:0: 0x11 for the 82093AA, up to 0x20 in
+    /// later chipsets and QEMU. Anything else isn't an I/O APIC; a missing
+    /// one reads 0xFF or 0.
+    static var version: UInt32 {
+        read(versionRegister) & 0xFF
+    }
+
+    /// How many lines it has: IOAPICVER's maximum redirection entry, bits
+    /// 23:16, plus one.
+    static var lineCount: UInt32 {
+        (read(versionRegister) >> 16 & 0xFF) + 1
+    }
+
+    /// Whether an I/O APIC answers at `base`, with a version register that
+    /// makes sense and at least the 16 ISA lines.
+    static var isPresent: Bool {
+        (0x10...0x20).contains(version) && lineCount >= 16
+    }
+
+    /// Sends line `line` to `vector` on the local APIC whose ID is
+    /// `destination`, as a fixed, edge-triggered, active-high interrupt,
+    /// which ISA lines are, and unmasks it. Returns false, changing
+    /// nothing, if the I/O APIC has no such line.
+    static func route(_ line: UInt32, to vector: UInt32, destination: UInt32) -> Bool {
+        guard line < lineCount else {
+            return false
+        }
+        // The low word: vector in bits 7:0, and zeros for fixed delivery,
+        // a physical destination, active high, edge-triggered, and
+        // unmasked (bit 16). The high word's bits 31:24 (63:56 of the
+        // entry) are the destination's APIC ID. Masked while the high word
+        // changes, so it never fires half set.
+        let entry = redirectionTable + line * 2
+        write(entry, 1 << 16)
+        write(entry + 1, destination << 24)
+        write(entry, vector & 0xFF)
+        return true
+    }
+
+    #if KERNEL_TESTS
+    /// Line `line`'s redirection entry, low word then high.
+    static func entry(_ line: UInt32) -> (low: UInt32, high: UInt32) {
+        (read(redirectionTable + line * 2), read(redirectionTable + line * 2 + 1))
+    }
+    #endif
+
+    private static func read(_ register: UInt32) -> UInt32 {
+        mmio_write32(base + select, register)
+        return mmio_read32(base + window)
+    }
+
+    private static func write(_ register: UInt32, _ value: UInt32) {
+        mmio_write32(base + select, register)
+        mmio_write32(base + window, value)
+    }
+}
+
 /// The local APIC and legacy PIC setup, and the handler Boot.S calls for
 /// every interrupt vector from 32 to 255. Local APIC registers are from
 /// the Intel SDM Vol. 3A, chapter 11.
@@ -7,15 +84,27 @@ extension Platform {
     static let spuriousVector: UInt = 0xFF
 
     // Local APIC register offsets.
+    private static let localAPICID: UInt = 0x020             // ID, bits 31:24
     private static let taskPriority: UInt = 0x080            // TPR
     private static let endOfInterrupt: UInt = 0x0B0          // EOI
     private static let spuriousInterrupt: UInt = 0x0F0       // SVR
     private static let interruptCommand: UInt = 0x300        // ICR, low half
     private static let localInterrupt0: UInt = 0x350         // LVT LINT0
 
+    /// The vector COM1's interrupt arrives on, above the timer's, and
+    /// clear of the legacy PICs' 32 to 47.
+    static let com1Vector: UInt = 80
+
+    /// This core's local APIC ID, which the I/O APIC sends interrupts to.
+    static var localAPICIdentifier: UInt32 {
+        mmio_read32(localAPIC + localAPICID) >> 24
+    }
+
     /// Masks the legacy PIC and the local APIC's LINT0 pin, which carries
-    /// the PIC's interrupts, turns the local APIC on, and enables
-    /// interrupts. Call it once, after `start`.
+    /// the PIC's interrupts, turns the local APIC on, routes COM1's line
+    /// through the I/O APIC, and enables interrupts. Call it once, after
+    /// `start`. Until COM1's receive interrupt is turned on, it raises
+    /// none.
     static func startInterrupts() {
         maskLegacyPIC()
         // LVT mask, bit 16.
@@ -24,7 +113,31 @@ extension Platform {
         mmio_write32(localAPIC + taskPriority, 0)
         // SVR bit 8 turns the APIC on; bits 7:0 are the spurious vector.
         mmio_write32(localAPIC + spuriousInterrupt, (1 << 8) | UInt32(spuriousVector))
+        routeDeviceInterrupt(line: IOAPIC.com1Line, to: com1Vector)
         arch_enable_interrupts()
+    }
+
+    /// Routes I/O APIC line `line` to `vector` on this core, or panics
+    /// saying why it can't.
+    static func routeDeviceInterrupt(line: UInt32, to vector: UInt) {
+        guard IOAPIC.isPresent else {
+            panic("Can't route a device's interrupt.") {
+                Console.write("  no I/O APIC at ")
+                Console.write(hex: IOAPIC.base)
+                Console.write(": its version register reads ")
+                Console.write(hex: UInt(IOAPIC.version))
+                Console.write("\n")
+            }
+        }
+        guard IOAPIC.route(line, to: UInt32(vector), destination: localAPICIdentifier) else {
+            panic("Can't route a device's interrupt.") {
+                Console.write("  I/O APIC line ")
+                Console.write(decimal: UInt(line))
+                Console.write(" isn't one of its ")
+                Console.write(decimal: UInt(IOAPIC.lineCount))
+                Console.write(" lines\n")
+            }
+        }
     }
 
     /// Tells the local APIC the interrupt in service is handled, by

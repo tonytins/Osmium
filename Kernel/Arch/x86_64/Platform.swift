@@ -29,7 +29,17 @@ enum Platform {
         // start_info reserves two ranges of the list's 16, so there's room.
         _ = memory.reserved.append(MemoryRange(start: 0, size: 0x10_0000), "first 1 MiB, for the BIOS")
         localAPIC = mapLocalAPIC()
+        mapIOAPIC()
         return memory
+    }
+
+    /// Maps the 2 MiB page holding the I/O APIC's registers, at
+    /// `IOAPIC.base`, uncached. `startInterrupts` checks one is there.
+    private static func mapIOAPIC() {
+        guard map(IOAPIC.base & ~(largePageSize - 1), flags: uncachedPage) else {
+            panic("The page table pool ran out before the I/O APIC was mapped.")
+        }
+        arch_page_tables_changed()
     }
 
     /// Maps the 2 MiB page holding the local APIC's registers, uncached,

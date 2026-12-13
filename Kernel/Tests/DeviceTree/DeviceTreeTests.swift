@@ -235,6 +235,53 @@ enum Suite {
                 "both ranges just fit",
             )
         }
+        run.test("reads the console's interrupt") { context in
+            let machine = try? readMachine(deviceTreeAt: fixture_virt_dtb_address(), virtRequirements)
+            context.expect(
+                machine?.consoleInterrupt == DeviceInterrupt(id: 33, isEdgeTriggered: false),
+                "QEMU's UART: shared peripheral interrupt 1, high level",
+            )
+            let edge = consoleInterrupt(changedInterrupts(type: 0, number: 2, flags: 1))
+            context.expect(edge == .success(DeviceInterrupt(id: 34, isEdgeTriggered: true)), "a rising edge")
+            let last = consoleInterrupt(changedInterrupts(type: 0, number: 987, flags: 4))
+            context.expect(last == .success(DeviceInterrupt(id: 1019, isEdgeTriggered: false)), "the last shared ID")
+            let named = consoleInterrupt(fixture(.interrupts))
+            context.expect(
+                named == .success(DeviceInterrupt(id: 34, isEdgeTriggered: true)),
+                "a console that names the root's controller itself",
+            )
+        }
+        run.test("refuses a console interrupt it can't use") { context in
+            context.expect(
+                consoleInterrupt(changedInterrupts(type: 1, number: 1, flags: 4)) == .failure(.consoleInterruptUnsupported),
+                "a private peripheral interrupt",
+            )
+            context.expect(
+                consoleInterrupt(changedInterrupts(type: 0, number: 988, flags: 4)) == .failure(.consoleInterruptUnsupported),
+                "past the last shared ID",
+            )
+            context.expect(
+                consoleInterrupt(changedInterrupts(type: 0, number: 1, flags: 2)) == .failure(.consoleInterruptUnsupported),
+                "a falling edge",
+            )
+            context.expect(
+                consoleInterrupt(changedInterrupts(type: 0, number: 1, flags: 8)) == .failure(.consoleInterruptUnsupported),
+                "a low level",
+            )
+            let twoCells = changedFixture { bytes in
+                put32(bytes, at: valueOffset(node: "intc@8000000", property: "#interrupt-cells")!, 2)
+            }
+            context.expect(consoleInterrupt(twoCells) == .failure(.unsupportedInterruptCells), "two cells")
+            context.expect(
+                consoleInterrupt(changedStdoutPath("/pl011@9001000", in: .interrupts)) == .failure(.consoleHasNoInterrupt),
+                "no interrupts property",
+            )
+            context.expect(
+                consoleInterrupt(changedStdoutPath("/pl011@9002000", in: .interrupts))
+                    == .failure(.consoleInterruptParentUnsupported),
+                "another controller's interrupt",
+            )
+        }
         run.test("ignores options after the console's path") { context in
             let tree = changedFixture { bytes in
                 // Make room for options: rename the UART one character
@@ -347,6 +394,36 @@ enum Suite {
         }
     }
 
+    /// What QEMU's virt machine needs, with nothing out of reach.
+    private static var virtRequirements: MachineRequirements {
+        MachineRequirements(
+            console: "arm,pl011",
+            interruptController: "arm,cortex-a15-gic",
+            readable: everything,
+            devices: everything,
+        )
+    }
+
+    /// The console's interrupt in the tree `bytes`, which must be in the
+    /// scratch buffer or a fixture, or why it can't be read.
+    private static func consoleInterrupt(_ bytes: UnsafeRawBufferPointer) -> Result<DeviceInterrupt, DeviceTreeError> {
+        do throws(DeviceTreeError) {
+            return .success(try readMachine(deviceTreeAt: UInt(bitPattern: bytes.baseAddress), virtRequirements).consoleInterrupt)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// The virt fixture with its UART's interrupt specifier replaced.
+    private static func changedInterrupts(type: UInt32, number: UInt32, flags: UInt32) -> UnsafeRawBufferPointer {
+        changedFixture { bytes in
+            let value = valueOffset(node: "pl011@9000000", property: "interrupts")!
+            put32(bytes, at: value, type)
+            put32(bytes, at: value + 4, number)
+            put32(bytes, at: value + 8, flags)
+        }
+    }
+
     /// The whole address space, for tests that aren't about reach.
     private static let everything: Range<UInt> = 0..<UInt.max
 
@@ -376,6 +453,8 @@ enum Suite {
         case virt
         /// reserved.dts: every kind of reservation.
         case reserved
+        /// interrupts.dts: UARTs whose interrupts differ.
+        case interrupts
     }
 
     private static func fixture(_ which: Fixture = .virt) -> UnsafeRawBufferPointer {
@@ -386,6 +465,11 @@ enum Suite {
             UnsafeRawBufferPointer(
                 start: UnsafeRawPointer(bitPattern: fixture_reserved_dtb_address()),
                 count: fixture_reserved_dtb_size(),
+            )
+        case .interrupts:
+            UnsafeRawBufferPointer(
+                start: UnsafeRawPointer(bitPattern: fixture_interrupts_dtb_address()),
+                count: fixture_interrupts_dtb_size(),
             )
         }
     }
@@ -410,9 +494,9 @@ enum Suite {
 
     /// The fixture with `/chosen`'s `stdout-path` replaced by `path`, which
     /// must fit in the original's 15 bytes.
-    private static func changedStdoutPath(_ path: StaticString) -> UnsafeRawBufferPointer {
-        changedFixture { bytes in
-            let value = valueOffset(node: "chosen", property: "stdout-path")!
+    private static func changedStdoutPath(_ path: StaticString, in which: Fixture = .virt) -> UnsafeRawBufferPointer {
+        changedFixture(which) { bytes in
+            let value = valueOffset(in: which, node: "chosen", property: "stdout-path")!
             for index in 0..<15 {
                 bytes[value + index] = 0
             }
