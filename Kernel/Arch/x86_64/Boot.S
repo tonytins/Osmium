@@ -69,6 +69,29 @@ _start:
     add     $8, %edi
     loop    1b
 
+    // Map the first 4 MiB, which hold the kernel, with 4 KiB pages
+    // instead, through two page tables under the first two directory
+    // entries, so the guard page under each stack can be left unmapped
+    // and a stack overflow faults. linker.ld checks the kernel fits.
+    mov     $kernel_page_tables, %edi
+    mov     $0x3, %eax
+    mov     $1024, %ecx
+1:  mov     %eax, (%edi)
+    add     $0x1000, %eax
+    add     $8, %edi
+    loop    1b
+    mov     $kernel_page_tables, %eax
+    or      $0x3, %eax
+    mov     %eax, page_directory
+    add     $0x1000, %eax
+    mov     %eax, page_directory + 8
+    mov     $__stack_guard, %eax
+    shr     $12, %eax
+    movl    $0, kernel_page_tables(, %eax, 8)
+    mov     $__exception_stack_guard, %eax
+    shr     $12, %eax
+    movl    $0, kernel_page_tables(, %eax, 8)
+
     // CR4: PAE (bit 5) for long mode; OSFXSR (bit 9) and OSXMMEXCPT
     // (bit 10) for SSE, which Swift and clang use for copies.
     mov     %cr4, %eax
@@ -314,6 +337,9 @@ boot_page_table:
     .skip   4096
 page_directory:
     .skip   4096
+// 4 KiB pages for the first 4 MiB, which hold the kernel and its stacks.
+kernel_page_tables:
+    .skip   2 * 4096
 
 // Page directories for Paging.swift, one for each GiB mapped beyond the
 // first, up to Platform.memoryLimit of 16 GiB. The local APIC's GiB shares

@@ -28,3 +28,14 @@ func panic(_ message: StaticString, details: () -> Void = {}) -> Never {
     Platform.halt()
     #endif
 }
+
+/// Whether `address` is in the unmapped guard page under the stack or the
+/// exception stack, which means a fault there came from running off the
+/// end of a stack. The exception handlers use it to report a stack
+/// overflow by name.
+func isStackGuard(_ address: UInt) -> Bool {
+    let stack = stack_guard_address()
+    let exceptionStack = exception_stack_guard_address()
+    return (address >= stack && address - stack < pageSize)
+        || (address >= exceptionStack && address - exceptionStack < pageSize)
+}

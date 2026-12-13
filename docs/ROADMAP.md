@@ -95,7 +95,7 @@ know how much memory it had. Linux's `Image` format gets one.
 
 - [x] aarch64 turns its MMU and caches on, and drops `-mstrict-align`.
 - [x] x86_64 maps memory beyond the first 1 GiB, including the APIC.
-- [ ] Guard pages under every stack, so an overflow faults rather than
+- [x] Guard pages under every stack, so an overflow faults rather than
   writing over what's below it.
 - [x] IST stacks on x86_64, so a fault with a bad stack pointer is reported
   instead of ending in a triple fault.
@@ -164,6 +164,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-12 | minor | Guard pages land, completing 0.2.3xx: each `Boot.S` maps the kernel's first 4 MiB in 4 KiB pages and leaves a guard page under the stack and the exception stack unmapped, so an overflow panics with `Stack overflow.`, which a new `StackOverflow` suite checks. |
 | 2026-12-12 | minor | x86_64 gives every exception its own stack through the TSS's interrupt stack table, so a fault with a bad stack pointer is reported instead of ending in a triple fault. A new `BadStack` suite checks it on both architectures. |
 | 2026-12-12 | minor | Both architectures map all the RAM the boot loader reports, beyond the boot map, in 2 MiB pages or 1 GiB blocks, from a fixed pool of page tables: up to 16 GiB on x86_64 and 512 GiB on aarch64. x86_64 maps its local APIC uncached. A suite can boot with its own QEMU flags. |
 | 2026-12-12 | minor | 0.2.3xx begins, with `GitVersion.txt` at `0.2.300`: map all RAM from the memory map on both architectures, with the page tables in a fixed pool, then IST stacks on x86_64, then guard pages. aarch64 now turns its MMU and caches on in `Boot.S`, mapping its devices and the first 1 GiB of RAM, and drops `-mstrict-align`, which retires the risk of exclusive loads and stores on Device memory. |

@@ -75,12 +75,16 @@ at `0x40000000` puts the device tree's address in `x0`, zeroes `x1` to
    and `.bss` is zeroed.
 6. The MMU and caches go on, before any Swift or C runs: compiled code may
    make unaligned accesses, which fault with the MMU off, when all memory
-   is Device memory. The boot map is one level 1 table in `.bss`, with
-   39-bit addresses and 4 KiB pages, mapping two 1 GiB blocks one to one:
-   - `0` to `0x40000000` as Device-nGnRE memory that can't hold code. QEMU
-     `virt` puts its devices there, the UART at `0x09000000` among them.
+   is Device memory. The boot map is in `.bss`, with 39-bit addresses and
+   the 4 KiB granule, and maps two GiBs one to one:
+   - `0` to `0x40000000`, a 1 GiB block of Device-nGnRE memory that can't
+     hold code. QEMU `virt` puts its devices there, the UART at
+     `0x09000000` among them.
    - `0x40000000` to `0x80000000`, the first 1 GiB of RAM, as normal
      write-back cached memory. It holds the kernel and the device tree.
+     A level 2 table maps it in 2 MiB blocks, except its first 4 MiB,
+     which hold the kernel and are mapped in 4 KiB pages through two
+     level 3 tables, so the guard page under each stack can be left out.
 
    `Boot.S` invalidates the data cache over `.bss` and the stacks first,
    since it wrote them with the caches off.
@@ -126,6 +130,9 @@ paging off and no stack. SeaBIOS runs first; with `-display none`, as
    a panic message to COM1 from assembly and halts, since Swift can't run.
 2. `.bss` is zeroed, and the first 1 GiB is mapped one to one with 2 MiB
    pages: one PML4 entry, one PDPT entry, and 512 page directory entries.
+   The first 4 MiB, which hold the kernel, are mapped in 4 KiB pages
+   instead, through two page tables, so the guard page under each stack
+   can be left out.
 3. `CR4` turns on PAE and SSE, `CR3` gets the page tables, `EFER.LME`
    allows long mode, and `CR0.PG` turns on paging, which enters it.
 4. A 64-bit GDT is loaded, and a far jump starts 64-bit code.
@@ -152,7 +159,7 @@ Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)
 Reserved 0x0000000000001580 to 0x00000000000015b8 (1 KiB): PVH start_info
 Reserved 0x00000000000015c8 to 0x00000000000016a0 (1 KiB): PVH memory map
 Reserved 0x0000000000000000 to 0x0000000000100000 (1 MiB): first 1 MiB, for the BIOS
-Usable 0x000000000012a000 to 0x0000000007fdf000 (129748 KiB)
+Usable 0x000000000012e000 to 0x0000000007fdf000 (129732 KiB)
 ```
 
 With more than about 2 GiB, `q35` puts the rest above 4 GiB, as a third
@@ -183,7 +190,7 @@ The kernel prints all three at boot. On aarch64 with 128 MiB:
 Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
 Reserved 0x0000000044000000 to 0x0000000044100000 (1 MiB): device tree
 Usable 0x0000000040000000 to 0x0000000040080000 (512 KiB)
-Usable 0x00000000400a0000 to 0x0000000044000000 (64896 KiB)
+Usable 0x00000000400a5000 to 0x0000000044000000 (64876 KiB)
 Usable 0x0000000044100000 to 0x0000000048000000 (63 MiB)
 ```
 
@@ -197,11 +204,14 @@ than losing some of it.
 | --- | --- | --- |
 | Kernel loads at | `0x40080000` | `0x100000` (1 MiB) |
 | Boot loader's data | Device tree at `0x44000000` with 128 MiB of RAM | `start_info` at `0x1580`, its memory map at `0x15c8` |
-| Stack | 64 KiB, after `.bss` | 64 KiB, after `.bss` |
-| Exception stack | 16 KiB, after the stack | 16 KiB, after the stack |
-| Boot map | 4 KiB in `.bss`: devices, and 1 GiB of RAM | 12 KiB in `.bss`: the first 1 GiB |
+| Stack | 64 KiB, after `.bss` and a 4 KiB guard page | 64 KiB, after `.bss` and a 4 KiB guard page |
+| Exception stack | 16 KiB, after the stack and a 4 KiB guard page | 16 KiB, after the stack and a 4 KiB guard page |
+| Boot map | 16 KiB in `.bss`: devices, and 1 GiB of RAM, its first 4 MiB in 4 KiB pages | 20 KiB in `.bss`: the first 1 GiB, its first 4 MiB in 4 KiB pages |
 | Page table pool | 4 level 2 tables, 16 KiB | 15 page directories, 60 KiB |
-| Image size, with stacks | 125 KiB | 166 KiB |
+| Image size, with stacks | 148 KiB | 184 KiB |
+
+The kernel must end within the first 4 MiB of RAM, which `linker.ld`
+checks, since that's what the boot map maps in 4 KiB pages.
 
 ### Mapping RAM
 
@@ -261,7 +271,7 @@ out runs of whole pages:
 - Pages aren't cleared when they're handed out.
 
 ```
-Pages 32471 free (129884 KiB), 9 holding the page allocator's records
+Pages 32466 free (129864 KiB), 9 holding the page allocator's records
 ```
 
 Test kernels set up the same allocator before their suite runs.
@@ -317,7 +327,12 @@ the CPU pushes its exception frame first, so every IDT entry names
 interrupt stack table entry 1, which makes the CPU move to the exception
 stack before pushing. A fault with a bad stack pointer is reported like
 any other, as the `BadStack` suite checks, instead of faulting again
-while the frame is pushed. Every exception starts over at the top of the
+while the frame is pushed.
+
+Under each stack is a 4 KiB guard page the boot map leaves out. Running
+off the end of a stack faults there, and the handler reports
+`KERNEL PANIC: Stack overflow.` instead of a page fault or data abort,
+as the `StackOverflow` suite checks. Every exception starts over at the top of the
 exception stack, which is safe only because none returns.
 
 A panic that starts while another is being written halts without writing,
@@ -331,8 +346,12 @@ stops QEMU instead of halting.
 - **One address space, mapped one to one.** RAM is mapped at its own
   address, in pages of 2 MiB or larger, up to 16 GiB on x86_64 and 512 GiB
   on aarch64. Code and data aren't protected from each other: everything
-  is writable and, except aarch64's devices, executable. Nothing guards
-  the end of a stack, so a stack overflow goes unnoticed.
+  is writable and, except aarch64's devices, executable.
+- **Guard pages catch only small steps.** Each stack has one unmapped
+  4 KiB page under it. Nothing probes the stack, so a function whose
+  frame is larger than 4 KiB can step over the guard page and write
+  below it unnoticed. An overflow of the exception stack during a panic
+  halts without a message, like any panic during a panic.
 - **No interrupts, timers, or second core.** Interrupts stay masked, and
   only the first core runs.
 - **QEMU only.** The power-off methods, x86_64's COM1, and the load

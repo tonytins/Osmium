@@ -10,8 +10,9 @@ enum Platform {
     nonisolated(unsafe) private static var uartAddress: UInt = 0x0900_0000
 
     /// The RAM Boot.S's boot map covers: the first 1 GiB of RAM on QEMU's
-    /// virt machine. The map is an identity map, so these are also the
-    /// virtual addresses.
+    /// virt machine, except the stacks' guard pages inside the kernel
+    /// image. The map is an identity map, so these are also the virtual
+    /// addresses.
     static let mappedMemory: Range<UInt> = 0x4000_0000..<0x8000_0000
 
     /// The 39-bit addresses the page tables use (TCR_EL1.T0SZ of 25 in

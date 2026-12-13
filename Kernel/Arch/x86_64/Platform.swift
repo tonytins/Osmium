@@ -4,7 +4,9 @@ enum Platform {
     static let architecture: StaticString = "x86_64"
     static let machine: StaticString = "QEMU q35"
 
-    /// Boot.S identity-maps the first 1 GiB with 2 MiB pages.
+    /// Boot.S identity-maps the first 1 GiB, in 2 MiB pages except the
+    /// first 4 MiB, which are in 4 KiB pages so the stacks' guard pages
+    /// inside the kernel image can be left out.
     static let mappedMemory: Range<UInt> = 0..<0x4000_0000
 
     /// 16 GiB: the page table pool in Boot.S has a page directory for

@@ -34,10 +34,16 @@ SECTIONS
 
     /* Exception handlers switch to their own stack, so a fault caused by
        a bad stack pointer can still be reported. The CPU pushes nothing
-       on aarch64, so the switch is safe from the first instruction. */
-    .stack (NOLOAD) : ALIGN(16) {
+       on aarch64, so the switch is safe from the first instruction. Under each stack is
+       a 4 KiB guard page that Boot.S leaves unmapped, so running off the
+       end of a stack faults instead of writing over what's below. */
+    .stack (NOLOAD) : ALIGN(4096) {
+        __stack_guard = .;
+        . += 4K;
         . += 64K;
         __stack_top = .;
+        __exception_stack_guard = .;
+        . += 4K;
         . += 16K;
         __exception_stack_top = .;
     }
@@ -47,8 +53,9 @@ SECTIONS
        free for the kernel, .bss and stacks included. */
     __kernel_size = __kernel_end - __kernel_start;
 
-    /* The boot map in Boot.S maps only the first 1 GiB of RAM as memory. */
-    ASSERT(__kernel_end <= 0x80000000, "The kernel doesn't fit in the first 1 GiB of RAM, which Boot.S maps.")
+    /* Boot.S maps the first 4 MiB of RAM in 4 KiB pages, to leave the
+       guard pages out, and the rest of the first 1 GiB in 2 MiB blocks. */
+    ASSERT(__kernel_end <= 0x40400000, "The kernel doesn't fit in the first 4 MiB of RAM, which Boot.S maps in 4 KiB pages.")
 
     /DISCARD/ : {
         *(.comment)

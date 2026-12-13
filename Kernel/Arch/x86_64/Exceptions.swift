@@ -24,6 +24,7 @@ func handleException(vector: UInt, errorCode: UInt, address: UInt, faultAddress:
     case 11: "Segment not present"
     case 12: "Stack-segment fault"
     case 13: "General protection fault"
+    case 14 where isStackGuard(faultAddress): "Stack overflow."
     case 14: "Page fault"
     case 16: "x87 floating-point error"
     case 17: "Alignment check"

@@ -33,6 +33,18 @@ static inline uintptr_t kernel_image_end(void) {
     return (uintptr_t)__kernel_end;
 }
 
+// The 4 KiB guard pages under the stack and the exception stack, from the
+// linker script. Boot.S leaves them unmapped.
+static inline uintptr_t stack_guard_address(void) {
+    extern char __stack_guard[];
+    return (uintptr_t)__stack_guard;
+}
+
+static inline uintptr_t exception_stack_guard_address(void) {
+    extern char __exception_stack_guard[];
+    return (uintptr_t)__exception_stack_guard;
+}
+
 // The page tables each Boot.S builds in .bss. boot_page_table is the table
 // Swift adds RAM to: the level 1 table on aarch64, and the page directory
 // pointer table under the first PML4 entry on x86_64. The pool holds

@@ -25,18 +25,22 @@
 // 0b10 for 4 KiB. primary_entry fills in IPS.
     .equ    TCR_VALUE, 25 | (1 << 8) | (1 << 10) | (3 << 12) | (1 << 23) | (2 << 30)
 
-// Level 1 block descriptors (Arm ARM D8.3.1): bits 1:0 = 0b01 is a block,
-// AttrIndx (bits 4:2) picks a MAIR_EL1 index, AP (bits 7:6) = 0b00 is
-// read and write at EL1 only, SH (bits 9:8) = 0b11 is inner shareable, AF
-// (bit 10) is the access flag, which faults when clear, and PXN and UXN
-// (bits 53 and 54) forbid running code from the block.
+// Descriptors (Arm ARM D8.3.1): at levels 1 and 2, bits 1:0 = 0b01 is a
+// block and 0b11 points to the next level's table; at level 3, 0b11 is a
+// 4 KiB page. In blocks and pages, AttrIndx (bits 4:2) picks a MAIR_EL1
+// index, AP (bits 7:6) = 0b00 is read and write at EL1 only, SH (bits 9:8)
+// = 0b11 is inner shareable, AF (bit 10) is the access flag, which faults
+// when clear, and PXN and UXN (bits 53 and 54) forbid running code there.
     .equ    BLOCK_DESCRIPTOR, 0b01
     .equ    ACCESS_FLAG, 1 << 10
     .equ    INNER_SHAREABLE, 3 << 8
     .equ    PRIVILEGED_NO_EXECUTE, 1 << 53
     .equ    UNPRIVILEGED_NO_EXECUTE, 1 << 54
     .equ    BOOT_DEVICE_BLOCK, 0x00000000 | BLOCK_DESCRIPTOR | (0 << 2) | ACCESS_FLAG | PRIVILEGED_NO_EXECUTE | UNPRIVILEGED_NO_EXECUTE
-    .equ    BOOT_RAM_BLOCK, 0x40000000 | BLOCK_DESCRIPTOR | (1 << 2) | INNER_SHAREABLE | ACCESS_FLAG | UNPRIVILEGED_NO_EXECUTE
+    .equ    TABLE_DESCRIPTOR, 0b11
+    .equ    PAGE_DESCRIPTOR, 0b11
+    .equ    BOOT_RAM_ATTRIBUTES, (1 << 2) | INNER_SHAREABLE | ACCESS_FLAG | UNPRIVILEGED_NO_EXECUTE
+    .equ    RAM_START, 0x40000000
 
     .section .text.boot, "ax"
     .global _start
@@ -98,15 +102,53 @@ primary_entry:
     str     xzr, [x0], #8
     b       1b
 
-    // The boot map: one level 1 table of 1 GiB blocks, identity-mapped.
-    // Block 0 is device memory, holding QEMU virt's UART, GIC, and other
-    // devices. Block 1 is the first 1 GiB of RAM, holding the kernel and
-    // the device tree. Platform.mappedMemory describes the same map.
+    // The boot map, identity-mapped. Level 1 entry 0 is a 1 GiB block of
+    // device memory, holding QEMU virt's UART, GIC, and other devices.
+    // Entry 1, the first 1 GiB of RAM, holding the kernel and the device
+    // tree, points to a level 2 table of 2 MiB blocks. Its first two
+    // entries, the 4 MiB holding the kernel, point to level 3 tables of
+    // 4 KiB pages instead, so the guard page under each stack can be left
+    // unmapped and a stack overflow faults. linker.ld checks the kernel
+    // fits. Platform.mappedMemory describes the same map.
 2:  ldr     x0, =boot_page_table
     ldr     x1, =BOOT_DEVICE_BLOCK
     str     x1, [x0]
-    ldr     x1, =BOOT_RAM_BLOCK
+    ldr     x1, =boot_level2_table
+    orr     x1, x1, #TABLE_DESCRIPTOR
     str     x1, [x0, #8]
+
+    ldr     x0, =boot_level2_table
+    ldr     x1, =(RAM_START | BLOCK_DESCRIPTOR | BOOT_RAM_ATTRIBUTES)
+    mov     x2, #512
+4:  str     x1, [x0], #8
+    add     x1, x1, #0x200000
+    subs    x2, x2, #1
+    b.ne    4b
+    ldr     x0, =boot_level2_table
+    ldr     x1, =boot_level3_tables
+    orr     x1, x1, #TABLE_DESCRIPTOR
+    str     x1, [x0]
+    add     x1, x1, #0x1000
+    str     x1, [x0, #8]
+
+    ldr     x0, =boot_level3_tables
+    ldr     x1, =(RAM_START | PAGE_DESCRIPTOR | BOOT_RAM_ATTRIBUTES)
+    mov     x2, #1024
+5:  str     x1, [x0], #8
+    add     x1, x1, #0x1000
+    subs    x2, x2, #1
+    b.ne    5b
+
+    ldr     x0, =boot_level3_tables
+    ldr     x2, =RAM_START
+    ldr     x1, =__stack_guard
+    sub     x1, x1, x2
+    lsr     x1, x1, #12
+    str     xzr, [x0, x1, lsl #3]
+    ldr     x1, =__exception_stack_guard
+    sub     x1, x1, x2
+    lsr     x1, x1, #12
+    str     xzr, [x0, x1, lsl #3]
 
     // .bss and the stacks were written with the caches off. Invalidate any
     // stale lines a boot loader left for them, so turning the caches on
@@ -287,6 +329,12 @@ arch_halt:
     .global boot_page_table
 boot_page_table:
     .skip   4096
+// The first 1 GiB of RAM in 2 MiB blocks, and its first 4 MiB in 4 KiB
+// pages.
+boot_level2_table:
+    .skip   4096
+boot_level3_tables:
+    .skip   2 * 4096
 
 // Level 2 tables for Paging.swift. RAM is mapped in 1 GiB blocks, so only
 // a range that starts or ends inside a GiB needs one: one or two for each

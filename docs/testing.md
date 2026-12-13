@@ -37,6 +37,7 @@ PASS OutOfMemory: panicked as expected (Out of memory.)
 PASS PageAllocator: 10 of 10 tests passed
 PASS Paging: 10 of 10 tests passed
 PASS Runtime: 5 of 5 tests passed
+PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS SwiftTypes: 4 of 4 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)

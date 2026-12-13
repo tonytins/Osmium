@@ -15,7 +15,7 @@ func handleException(vector: UInt, syndrome: UInt, address: UInt, faultAddress: 
     case 1: "Unexpected IRQ"
     case 2: "Unexpected FIQ"
     case 3: "SError (asynchronous abort)"
-    default: describe(exceptionClass: exceptionClass, syndrome: syndrome)
+    default: describe(exceptionClass: exceptionClass, syndrome: syndrome, faultAddress: faultAddress)
     }
 
     panic(message) {
@@ -31,14 +31,17 @@ func handleException(vector: UInt, syndrome: UInt, address: UInt, faultAddress: 
     }
 }
 
-private func describe(exceptionClass: UInt, syndrome: UInt) -> StaticString {
+private func describe(exceptionClass: UInt, syndrome: UInt, faultAddress: UInt) -> StaticString {
     switch exceptionClass {
     case 0x00: "Undefined instruction"
     case 0x07: "FP or SIMD access trapped"
     case 0x15: "Unexpected system call (svc)"
     case 0x20, 0x21: "Instruction abort"
     case 0x22: "Misaligned program counter"
-    case 0x24, 0x25: "Data abort"
+    // A data abort in a stack's guard page is a stack overflow. FAR_EL1 is
+    // only valid when ISS.FnV (bit 10) is clear.
+    case 0x24, 0x25:
+        syndrome & (1 << 10) == 0 && isStackGuard(faultAddress) ? "Stack overflow." : "Data abort"
     case 0x26: "Misaligned stack pointer"
     case 0x2C: "Floating-point exception"
     // Swift traps with brk #1; the immediate is in ISS bits 15:0.

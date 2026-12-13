@@ -14,11 +14,13 @@ choosing the folder is the choice of architecture.
   `llvm-objcopy`, instead of the ELF itself, as aarch64 does for its Linux
   `Image`.
 - `linker.ld`: the memory layout. It defines `__kernel_start`,
-  `__kernel_end`, `__bss_start`, `__bss_end`, `__stack_top`, and
-  `__exception_stack_top`. aarch64's also defines `__kernel_size` for its
+  `__kernel_end`, `__bss_start`, `__bss_end`, `__stack_top`,
+  `__exception_stack_top`, and `__stack_guard` and
+  `__exception_stack_guard`, the 4 KiB guard page under each stack. aarch64's also defines `__kernel_size` for its
   Image header.
 - `Boot.S`: `_start`, which sets up the stack, zeroes `.bss`, maps
-  `Platform.mappedMemory` one to one, installs the exception handlers, and
+  `Platform.mappedMemory` one to one, except the two guard pages, which
+  it leaves unmapped, installs the exception handlers, and
   calls `kmain` on the first core only, with the address of whatever the
   boot loader passed, or 0 if it passed nothing. Each handler runs on the
   exception stack without touching the stack that faulted, so a bad stack

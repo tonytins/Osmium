@@ -34,13 +34,13 @@ swift test                 # host tool tests
 
 ```
 Osmium 0.2.100+main.9ffdc5f91688 booting on aarch64 (QEMU virt)
-Kernel image 0x0000000040080000 to 0x000000004009f250 (125 KiB)
+Kernel image 0x0000000040080000 to 0x00000000400a5000 (148 KiB)
 Memory 0x0000000040000000 to 0x0000000048000000 (128 MiB)
 Reserved 0x0000000044000000 to 0x0000000044100000 (1 MiB): device tree
 Usable 0x0000000040000000 to 0x0000000040080000 (512 KiB)
-Usable 0x00000000400a0000 to 0x0000000044000000 (64896 KiB)
+Usable 0x00000000400a5000 to 0x0000000044000000 (64876 KiB)
 Usable 0x0000000044100000 to 0x0000000048000000 (63 MiB)
-Pages 32471 free (129884 KiB), 9 holding the page allocator's records
+Pages 32466 free (129864 KiB), 9 holding the page allocator's records
 Nothing left to do. Powering off.
 ```
 
@@ -62,6 +62,7 @@ PASS OutOfMemory: panicked as expected (Out of memory.)
 PASS PageAllocator: 10 of 10 tests passed
 PASS Paging: 10 of 10 tests passed
 PASS Runtime: 5 of 5 tests passed
+PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS SwiftTypes: 4 of 4 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
