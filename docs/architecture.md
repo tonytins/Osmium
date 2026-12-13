@@ -403,6 +403,15 @@ generic timer's count, or the PIT. The boot waits for the first tick this
 way, so a timer that never fires stops the boot instead of hanging
 whatever waits for it later. The `StoppedTimer` suite checks the panic.
 
+`Clock.uptime` is the milliseconds since the timer started, as of the
+last tick, so it moves in steps of 10 ms. `Clock.sleep(milliseconds:)`
+waits for interrupts (`wfi`, `hlt`) until enough ticks have passed. It
+can't tell how far into the current tick it starts, so it waits one tick
+more than the time needs, and lasts at least as long as asked and up to
+10 ms longer. The `Time` suite checks both, and the tick rate itself,
+against the generic timer's count or the PIT, which don't depend on
+interrupts.
+
 ## Current limits
 
 - **One address space, mapped one to one.** RAM is mapped at its own
@@ -416,7 +425,10 @@ whatever waits for it later. The `StoppedTimer` suite checks the panic.
   halts without a message, like any panic during a panic.
 - **No second core.** Only the first core runs.
 - **One fixed tick rate.** The timer ticks 100 times a second, whether
-  anything needs it or not, so nothing can wait for less than 10 ms. The
+  anything needs it or not, so nothing can wait for less than 10 ms, and
+  `sleep` may last up to 10 ms longer than asked. `sleep` rests the core
+  between ticks rather than checking a second clock, so if the timer
+  stopped after the boot checked it, a sleep would never end. The
   x86_64 timer is measured once at boot, against QEMU's PIT; a machine
   without one stops with a panic saying the PIT didn't finish.
 - **QEMU only.** The power-off methods, x86_64's COM1, and the load

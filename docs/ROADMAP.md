@@ -1,6 +1,6 @@
 # Osmium roadmap
 
-> **Last updated:** 2026-12-12 · **Latest release:** 0.1, Sirius, complete, not yet tagged · **Next:** 0.2, Canopus, in development
+> **Last updated:** 2026-12-13 · **Latest release:** 0.2, Canopus, complete, not yet tagged · **Next:** 0.3, Rigil Kentaurus, considered
 
 Where Osmium is going: the release in development, the ones after it, and
 ideas not yet given a release. How the kernel works today, and what it can't
@@ -37,7 +37,7 @@ stage to the next, and add a line to the revision history.
 | Release | Code name | Stage | Holds |
 |---|---|---|---|
 | 0.1 | Sirius | complete, not yet tagged | The foundations: booting on aarch64 and x86_64 under QEMU, panics, kernel test suites, CI, debugging, and docs |
-| 0.2 | Canopus | in development | Memory and time: knowing the machine, versions, a heap, paging, interrupts, and timers |
+| 0.2 | Canopus | complete, not yet tagged | Memory and time: knowing the machine, versions, a heap, paging, interrupts, and timers |
 | 0.3 | Rigil Kentaurus | considered | Tasks and input |
 | 0.4 | Arcturus | considered | Graphics |
 | 0.5 | Vega | considered | The desktop |
@@ -104,7 +104,7 @@ know how much memory it had. Linux's `Image` format gets one.
 
 - [x] aarch64: the GIC and the generic timer.
 - [x] x86_64: the local APIC and its timer.
-- [ ] Uptime and `sleep`, with suites for both, and unexpected interrupts
+- [x] Uptime and `sleep`, with suites for both, and unexpected interrupts
   reported as panics are today.
 
 ## 0.3, Rigil Kentaurus
@@ -164,6 +164,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | Uptime and `sleep` land, completing 0.2.4xx and with it 0.2, Canopus, now complete, not yet tagged. `Clock.uptime` counts milliseconds in 10 ms ticks, and `Clock.sleep(milliseconds:)` rests the core between ticks for at least the time asked. A new `Time` suite checks both, and the tick rate, against the generic timer's count or the PIT. |
 | 2026-12-13 | minor | Timers tick at 100 Hz on both architectures: aarch64's generic virtual timer, and x86_64's local APIC timer, measured against the PIT at boot. A timer that never ticks panics with `The timer isn't ticking.`, which a new `StoppedTimer` suite checks, and a new `Timer` suite checks that interrupts keep every register, with test kernels overwriting the ones a function may change on every interrupt. |
 | 2026-12-13 | minor | 0.2.4xx begins, with `GitVersion.txt` at `0.2.400`: interrupt controllers and returning from an interrupt, then timer ticks at 100 Hz, then uptime and `sleep`. Interrupts are now on during boot and in every suite: aarch64 reads its GICv2 from the device tree, x86_64 masks the legacy PICs and turns on its local APIC, and an unexpected interrupt panics, which a new `UnexpectedInterrupt` suite checks. |
 | 2026-12-12 | minor | Guard pages land, completing 0.2.3xx: each `Boot.S` maps the kernel's first 4 MiB in 4 KiB pages and leaves a guard page under the stack and the exception stack unmapped, so an overflow panics with `Stack overflow.`, which a new `StackOverflow` suite checks. |

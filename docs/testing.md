@@ -41,6 +41,7 @@ PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)
 PASS SwiftTypes: 4 of 4 tests passed
+PASS Time: 5 of 5 tests passed
 PASS Timer: 2 of 2 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
 PASS UnexpectedInterrupt: panicked as expected (Unexpected interrupt)

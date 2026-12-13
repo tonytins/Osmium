@@ -14,8 +14,9 @@ with the faulting address. Kernel test suites boot in QEMU and report their
 results, and CI runs them on every push and pull request.
 
 The kernel maps all its RAM and has a heap, so it can use classes, `Array`,
-and `String`. Interrupts are on, a timer ticks 100 times a second, and an
-unexpected interrupt panics, but there's no second core yet. See
+and `String`. Interrupts are on, a timer ticks 100 times a second for its
+uptime and `sleep`, and an unexpected interrupt panics, but there's no
+second core yet. See
 [Current limits](docs/architecture.md#current-limits), and the
 [roadmap](docs/ROADMAP.md) for what's next.
 
@@ -68,6 +69,7 @@ PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)
 PASS SwiftTypes: 4 of 4 tests passed
+PASS Time: 5 of 5 tests passed
 PASS Timer: 2 of 2 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
 PASS UnexpectedInterrupt: panicked as expected (Unexpected interrupt)
