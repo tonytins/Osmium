@@ -27,12 +27,14 @@ PASS BadDeviceTree: panicked as expected (Can't read the device tree.)
 PASS BadHeapFree: panicked as expected (Can't free this heap memory.)
 PASS BadInterruptRoute: panicked as expected (Can't route a device's interrupt.)
 PASS BadPageFree: panicked as expected (Can't free these pages.)
+PASS BadPin: panicked as expected (A thread was pinned to a core that isn't running.)
 PASS BadStack: panicked as expected (Data abort)
 PASS BadStartInfo: panicked as expected (Can't read PVH's start_info.)
 PASS Blocking: 7 of 7 tests passed
 PASS BootMemory: 9 of 9 tests passed
 PASS BoundedQueue: 8 of 8 tests passed
 PASS ConsoleInput: 4 of 4 tests passed
+PASS CorePanic: panicked as expected (Panicked on another core.)
 PASS Cores: 9 of 9 tests passed
 PASS DeviceTree: 37 of 37 tests passed
 PASS Ending: 9 of 9 tests passed
@@ -68,7 +70,7 @@ PASS StoppingCores: 1 of 1 tests passed
 PASS SwiftTypes: 4 of 4 tests passed
 PASS ThreadStackGuard: panicked as expected (Stack overflow.)
 PASS ThreadStackOverflow: panicked as expected (Stack overflow.)
-PASS Threads: 19 of 19 tests passed
+PASS Threads: 23 of 23 tests passed
 PASS Time: 5 of 5 tests passed
 PASS Timer: 2 of 2 tests passed
 PASS Traps: panicked as expected (Swift runtime trap)
@@ -153,14 +155,15 @@ every suite runs with ticks arriving and every core running, and every
 panic suite stops the other cores first. A suite that needs memory of its own to change, such as
 `PageAllocator`, borrows pages from it and gives them back.
 
-Since the timer preempts threads, a test that starts threads must treat
-what they share as shared: change a variable two threads use inside
-`withInterruptsDisabled`, which is enough while only the first core runs
-threads, read one a thread spins on through an `Atomic`,
-and wait for a state, by yielding or joining, rather than expect it after
-a single yield. A suite that checks only the switches threads ask for
-can call `Platform.stopTimer()` first, as `Threads` does, so nothing
-preempts it, but then it can't sleep.
+Threads run on every core at once and the timer preempts them, so a
+test that starts threads must treat what they share as shared: change a
+variable two threads use inside a `SpinLock`, read one a thread spins on
+through an `Atomic`, start a thread with `onCore:` when the test depends
+on where it runs, and wait for a state, by yielding or joining, rather
+than expect it after a single yield. A suite that checks only the
+switches threads ask for can stop its core's timer with
+`Platform.stopTimer()` and pin its threads to that core, as `Threads`
+does, so nothing preempts them, but then it can't sleep.
 
 To check that code run in an interrupt never allocates, compare
 `heap.allocations`, which counts the heap's allocations, before and

@@ -1,3 +1,7 @@
+/// Guards what this suite's threads share, which may run on other cores
+/// at the same time.
+private let shared = SpinLock()
+
 /// A bounded queue hands items over in order, refuses them when full, and
 /// blocks a thread that takes from it until an item arrives, from another
 /// thread or from an interrupt handler, which adds without allocating.
@@ -103,7 +107,7 @@ enum Suite {
             guard let taker = try? Threads.start(name: "taker", {
                 for _ in 0..<3 {
                     let item = Suite.fromInterrupt.take()
-                    withInterruptsDisabled { taken.append(item) }
+                    shared.withLock { taken.append(item) }
                 }
                 return 0
             }) else {
@@ -135,7 +139,7 @@ enum Suite {
             for _ in 0..<3 {
                 guard let taker = try? Threads.start(name: "taker", {
                     let item = queue.take()
-                    withInterruptsDisabled { taken.append(item) }
+                    shared.withLock { taken.append(item) }
                     return 0
                 }) else {
                     context.expect(false, "every taker starts")
@@ -151,7 +155,7 @@ enum Suite {
             // find it gone must wait again rather than take nothing.
             for item in 1...3 {
                 _ = queue.add(item)
-                while withInterruptsDisabled({ taken.count }) < item {
+                while shared.withLock({ taken.count }) < item {
                     Threads.yield()
                 }
                 let waiting = takers.filter { Threads.state(of: $0) == .blocked(reason) }.count

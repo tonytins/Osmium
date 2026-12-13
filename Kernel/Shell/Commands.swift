@@ -88,7 +88,7 @@ extension Shell {
         for thread in Threads.list() {
             terminal.write(decimal: UInt(thread.id.entry), width: 6)
             terminal.write("  ")
-            writeState(thread.state)
+            writeState(thread.state, core: thread.core)
             terminal.write(decimal: thread.ticks * Clock.millisecondsPerTick, width: 7)
             terminal.write(" ms  ")
             thread.name.withBytes { terminal.write(bytes: $0) }
@@ -96,12 +96,24 @@ extension Shell {
         }
     }
 
-    /// Writes a thread's state in 14 columns.
-    private mutating func writeState(_ state: ThreadState) {
+    /// Writes a thread's state in 14 columns, with the core a running
+    /// thread is on.
+    private mutating func writeState(_ state: ThreadState, core: Int?) {
         switch state {
         case .free: terminal.write("free", paddedTo: 14)
         case .ready: terminal.write("ready", paddedTo: 14)
-        case .running: terminal.write("running", paddedTo: 14)
+        case .running:
+            guard let core else {
+                terminal.write("running", paddedTo: 14)
+                return
+            }
+            terminal.write("running on ")
+            terminal.write(decimal: UInt(core))
+            var digits = 0
+            formatDecimal(UInt(core)) { _ in digits += 1 }
+            for _ in (11 + digits)..<max(14, 11 + digits) {
+                terminal.write(UInt8(ascii: " "))
+            }
         case .finished: terminal.write("finished", paddedTo: 14)
         case .blocked(.time): terminal.write("sleeping", paddedTo: 14)
         case .blocked(.item): terminal.write("waiting", paddedTo: 14)

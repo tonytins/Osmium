@@ -1,5 +1,9 @@
 import Synchronization
 
+/// Guards what this suite's threads share, which may run on other cores
+/// at the same time.
+private let shared = SpinLock()
+
 /// `Threads.end(_:)` ends another thread at once, wherever it is: busy,
 /// asleep, joining, or waiting on a queue. It wakes what's joining it, and
 /// refuses the threads that never end and the one calling.
@@ -93,7 +97,7 @@ enum Suite {
             }
             guard let joiner = try? Threads.start(name: "joiner", {
                 let end = try? Threads.join(target)
-                withInterruptsDisabled { joined = end }
+                shared.withLock { joined = end }
                 return 0
             }) else {
                 context.expect(false, "the joiner starts")
@@ -105,7 +109,7 @@ enum Suite {
             let before = Clock.ticks
             context.expect((try? Threads.end(target)) != nil, "the target ends")
             _ = try? Threads.join(joiner)
-            context.expect(withInterruptsDisabled { joined } == .ended, "the joiner was told it was ended")
+            context.expect(shared.withLock { joined } == .ended, "the joiner was told it was ended")
             context.expect(Clock.ticks - before < 10, "at once, not after its sleep")
             context.expect(Threads.state(of: target) == nil, "the joiner gave its entry back")
         }
@@ -148,13 +152,13 @@ enum Suite {
 
         run.test("a thread that hasn't started has its closure released") { context in
             Tracker.released = false
-            // With interrupts off, the thread can't start before it's
-            // ended.
+            // Pinned to this core, with interrupts off, the thread can't
+            // start before it's ended.
             let (thread, releasedBeforeEnd) = withInterruptsDisabled { () -> (ThreadID?, Bool) in
                 let thread: ThreadID?
                 do {
                     let tracker = Tracker()
-                    thread = try? Threads.start(name: "unstarted") {
+                    thread = try? Threads.start(name: "unstarted", onCore: Cores.current) {
                         _ = tracker
                         return 0
                     }

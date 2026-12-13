@@ -16,12 +16,11 @@ enum Clock {
         tickCount.load(ordering: .relaxed)
     }
 
-    /// Counts one tick, and lets `Threads` count it against the running
-    /// thread and wake the threads whose sleep is over. Only the timer's
-    /// interrupt handler calls it.
+    /// Counts one tick, and wakes the threads whose sleep is over. Only
+    /// the first core's timer interrupt handler calls it.
     static func tick() {
         tickCount.wrappingAdd(1, ordering: .relaxed)
-        Threads.tick(now: ticks)
+        Threads.wakeSleepers(now: ticks)
     }
 
     /// How long a tick lasts.

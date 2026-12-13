@@ -1,5 +1,9 @@
 import Synchronization
 
+/// Guards what this suite's threads share, which may run on other cores
+/// at the same time.
+private let shared = SpinLock()
+
 /// The timer preempts a thread whose time slice is over, so threads that
 /// never yield still share the core, and what they share stays intact.
 enum Suite {
@@ -98,7 +102,7 @@ enum Suite {
             for index in 0..<3 {
                 guard let thread = try? Threads.start(name: "allocator", {
                     let rounds = heapRounds(seed: UInt(index + 1))
-                    withInterruptsDisabled {
+                    shared.withLock {
                         switch index {
                         case 0: intact.0 = rounds
                         case 1: intact.1 = rounds

@@ -1,3 +1,7 @@
+/// Guards what this suite's threads share, which may run on other cores
+/// at the same time.
+private let shared = SpinLock()
+
 /// The console keeps the bytes the serial port receives for `read()`,
 /// handed over in an interrupt, as the UART's handler will, by the test
 /// interrupt standing in for it. Nothing here touches the UART itself.
@@ -43,7 +47,7 @@ enum Suite {
             guard let reader = try? Threads.start(name: "reader", {
                 for _ in 0..<3 {
                     let byte = Console.read()
-                    withInterruptsDisabled { read.append(byte) }
+                    shared.withLock { read.append(byte) }
                 }
                 return 0
             }) else {

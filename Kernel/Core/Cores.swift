@@ -3,7 +3,7 @@ import Synchronization
 /// The cores the kernel can run on, as the firmware lists them: the device
 /// tree's `/cpus` on aarch64, and ACPI's MADT on x86_64. `Platform.start`
 /// records them, and `startOthers()` starts every one after the first,
-/// which then only counts its timer's ticks. Threads run on the first.
+/// which then runs threads too.
 ///
 /// Each core has a number. 0 is the core the kernel booted on, and the
 /// rest follow in the order the firmware lists them. A core finds its own
@@ -116,16 +116,14 @@ enum Cores {
 
     /// Where a core after the first goes once the platform has its MMU,
     /// stack, and exception handlers set up: Boot.S calls it with the
-    /// number `startOthers()` gave it. It starts this core's interrupts
-    /// and timer, says it's running, and waits for interrupts, for good.
+    /// number `startOthers()` gave it, with interrupts disabled. It starts
+    /// this core's interrupts and timer, says it's running, and runs
+    /// threads, for good.
     fileprivate static func run(_ number: Int) -> Never {
         Platform.startCoreInterrupts()
         Platform.startCoreTimer()
         runningCores.bitwiseOr(1 << UInt(number), ordering: .releasing)
-        arch_enable_interrupts()
-        while true {
-            Platform.waitForInterrupt()
-        }
+        Threads.runOnThisCore()
     }
 }
 

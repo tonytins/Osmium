@@ -37,7 +37,7 @@ enum Suite {
         run.test("threads lists each thread") { context in
             shell.runOneLine()
             context.expect(shell.terminal.outputContains("\n     #  State               Time  Name\n"), "the heading")
-            context.expect(shell.terminal.outputContains("\n     0  running     "), "the boot thread, running the shell")
+            context.expect(shell.terminal.outputContains("\n     0  running on 0  "), "the boot thread, running the shell on the first core")
             context.expect(shell.terminal.outputContains(" ms  boot\n"), "named boot")
             context.expect(shell.terminal.outputContains("\n     1  ready       "), "the idle thread, ready")
             context.expect(shell.terminal.outputContains(" ms  idle\n"), "named idle")
@@ -88,22 +88,22 @@ enum Suite {
                 context.expect(false, "the spinner starts")
                 return
             }
-            context.expect(spinner.entry == 2, "the first free entry")
+            context.expect(spinner.entry == 1 + Cores.count, "the first free entry, after the idle threads")
             while spins.load(ordering: .relaxed) == 0 {
                 Threads.yield()
             }
             shell.runOneLine()
-            context.expect(shell.terminal.outputContains("\nEnded thread 2 (spinner).\n"), "ended")
+            context.expect(shell.terminal.outputContains("\nEnded thread 5 (spinner).\n"), "ended")
             context.expect(Threads.state(of: spinner) == .finished, "finished")
             shell.terminal.clear()
             shell.runOneLine()
-            context.expect(shell.terminal.outputContains("\nThread 2 (spinner) has already ended.\n"), "already ended")
+            context.expect(shell.terminal.outputContains("\nThread 5 (spinner) has already ended.\n"), "already ended")
             shell.terminal.clear()
             context.expect((try? Threads.join(spinner)) == .ended, "joining it says it was ended")
         }
 
         run.test("kill won't end the shell's own thread") { context in
-            // The entry the spinner gave back, so `kill 2` names this one.
+            // The entry the spinner gave back, so `kill 5` names this one.
             guard let thread = try? Threads.start(name: "shell", {
                 var shell = Shell(terminal: RecordingTerminal())
                 shell.runOneLine()
@@ -113,7 +113,7 @@ enum Suite {
                 context.expect(false, "the shell's thread starts")
                 return
             }
-            context.expect(thread.entry == 2, "entry 2")
+            context.expect(thread.entry == 1 + Cores.count, "entry 5")
             _ = try? Threads.join(thread)
             let expected: StaticString = "\nThe shell can't end its own thread.\n"
             let found = expected.withUTF8Buffer { text in

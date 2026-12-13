@@ -88,7 +88,7 @@ func kmain(_ bootArgument: UInt) -> Never {
     Cores.startOthers()
     Console.write("Cores ")
     Console.write(decimal: UInt(Cores.runningCount))
-    Console.write(" running; threads run on core 0\n")
+    Console.write(" running\n")
 
     // The shell runs in a thread of its own, and the boot thread waits for
     // it, which is for good: it ends only by turning the machine off.

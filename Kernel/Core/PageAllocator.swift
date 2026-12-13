@@ -189,6 +189,5 @@ enum PageFreeError: Error, Equatable {
 }
 
 /// The kernel's page allocator, set up by `kmain` from the usable memory.
-/// Osmium runs on one core with interrupts masked, so nothing else can
-/// touch it at the same time.
+/// Once other threads or cores run, it's used only holding `memoryLock`.
 nonisolated(unsafe) var pageAllocator = PageAllocator()

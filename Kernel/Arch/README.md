@@ -66,9 +66,11 @@ choosing the folder is the choice of architecture.
   trap should say so, since it's the most common cause.
 - `Interrupts.swift`: `arch_interrupt`, exported with `@_cdecl`, which
   returns for a spurious interrupt, and for the timer's counts the tick
-  for its core with `core_count_tick` and, on core 0 only, calls
-  `Clock.tick()`, then, after its end of interrupt,
-  `Threads.preemptIfDue()`, which may switch threads. It halts for the
+  for its core with `core_count_tick`, calls `Clock.tick()` on core 0
+  only, then `Threads.tick()`, then, after its end of interrupt,
+  `Threads.preemptIfDue()`, which may switch threads. For the wake
+  interrupt, `wakeCore(_:)` sends, it ends the interrupt and calls
+  `Threads.preemptIfDue()`. It halts for the
   interrupt `stopOtherCores()` sends, once `Cores.isStopping` is set, and
   panics with `Unexpected interrupt` for any other, and the interrupt
   controller's setup, in an extension of `Platform`. In test kernels it
@@ -95,6 +97,7 @@ choosing the folder is the choice of architecture.
   | `static func startCore(_ number: Int) -> Bool` | Asks for core `number` to start, at the entry in `Boot.S` that calls `core_main`. Returns false if it can't be asked; the core may still not start. Called by `Cores.startOthers()`, from a thread, which may sleep |
   | `static func startCoreInterrupts()` | Sets up this core's side of the interrupt controller, on a core after the first |
   | `static func startCoreTimer()` | Starts this core's timer at the rate `startTimer` set, on a core after the first |
+  | `static func wakeCore(_ number: Int)` | Sends core `number` the wake interrupt, which ends its idle thread's rest. Must not allocate or take a lock |
   | `static func stopOtherCores()` | Sends every other running core, and no core that wasn't started, an interrupt that halts it once `Cores.isStopping` is set; one that reaches a core with interrupts disabled where the platform has one. Must not allocate or take a lock |
   | `static func waitForTick()` | Waits for the next tick, and calls `timerIsntTicking()` if none comes within about ten ticks' time, measured without interrupts |
   | `static func exitQEMU(status: UInt8) -> Never` | Stops QEMU with an exit status; test kernels only |

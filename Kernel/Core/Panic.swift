@@ -22,9 +22,9 @@ var isAnotherCorePanicking: Bool {
 /// running with bad state.
 ///
 /// It stops the other cores first, then writes the message. `details`
-/// writes any extra lines, such as the faulting address, and the last line
-/// names the thread that was running, once there are threads, or the core
-/// for a core that doesn't run them. A panic that starts while another is
+/// writes any extra lines, such as the faulting address, then a line names
+/// the core, if more than one was running, and the last names the thread
+/// that was running, once there are threads. A panic that starts while another is
 /// being reported, on this core, for example because the report itself
 /// faulted, or on another, halts without writing anything, so a broken
 /// console can't loop forever.
@@ -47,13 +47,12 @@ func panic(_ message: StaticString, details: () -> Void = {}) -> Never {
     Console.write(message)
     Console.write("\n")
     details()
-    if core == 0 {
-        Threads.writeCurrentForPanic()
-    } else {
+    if Cores.runningCount > 1 {
         Console.write("  on core ")
         Console.write(decimal: UInt(core))
         Console.write("\n")
     }
+    Threads.writeCurrentForPanic()
     #if KERNEL_TESTS
     Platform.exitQEMU(status: 1)
     #else

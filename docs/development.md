@@ -107,18 +107,19 @@ printf 'version\npoweroff\n' | make run
 ```
 
 ```
-Osmium 0.2.100+main.9ffdc5f91688 booting on x86_64 (QEMU q35)
-Cores 4, booted on hardware ID 0; only that one runs for now
-Kernel image 0x0000000000100000 to 0x0000000000131000 (196 KiB)
+Osmium 0.4.103+main.f074f730dbd5 booting on x86_64 (QEMU q35)
+Cores 4, booted on hardware ID 0
+Kernel image 0x0000000000100000 to 0x00000000002a3000 (1676 KiB)
 Memory 0x0000000000000000 to 0x000000000009fc00 (639 KiB)
 Memory 0x0000000000100000 to 0x0000000007fdf000 (129916 KiB)
 Reserved 0x0000000000001580 to 0x00000000000015b8 (1 KiB): PVH start_info
 Reserved 0x00000000000015c8 to 0x00000000000016a0 (1 KiB): PVH memory map
 Reserved 0x0000000000000000 to 0x0000000000100000 (1 MiB): first 1 MiB, for the BIOS
-Usable 0x0000000000131000 to 0x0000000007fdf000 (129720 KiB)
-Pages 32422 free (129688 KiB), 8 holding the page allocator's records
-Thread stacks 16 of 32 KiB, each over a guard page
+Usable 0x00000000002a3000 to 0x0000000007fdf000 (128240 KiB)
+Pages 32052 free (128208 KiB), 8 holding the page allocator's records
+Thread stacks 32 of 32 KiB, each over a guard page
 Timer ticking at 100 Hz
+Cores 4 running
 Type help for a list of commands.
 osmium> help
   help      List the commands
@@ -133,9 +134,12 @@ osmium> help
   poweroff  Turn the machine off
 osmium> threads
      #  State               Time  Name
-     0  joining 2          10 ms  boot
-     1  ready               0 ms  idle
-     2  running             0 ms  shell
+     0  joining 5          10 ms  boot
+     1  running on 0      120 ms  idle
+     2  running on 1      100 ms  idle
+     3  ready              50 ms  idle
+     4  running on 3       20 ms  idle
+     5  running on 2       10 ms  shell
 osmium> poweroff
 Powering off.
 ```
@@ -202,8 +206,8 @@ KERNEL PANIC: Swift runtime trap: a precondition, overflow, or bounds check fail
 ```
 
 The first line says what happened, and the last names the thread that
-was running, or, on a core that doesn't run threads, the core, such as
-`on core 2`. A Swift runtime trap is the most common
+was running. With more than one core running, the line before it names
+the core, such as `on core 2`. A Swift runtime trap is the most common
 cause: a failed `precondition`, an integer overflow, or an index out of
 range. `at` is the address of the instruction that was running. Turn it into
 a source line with `llvm-symbolizer`, from the same toolchain, and the kernel

@@ -96,6 +96,10 @@ extension Platform {
     /// clear of the legacy PICs' 32 to 47.
     static let com1Vector: UInt = 80
 
+    /// The vector that wakes a resting core to take a ready thread, which
+    /// `wakeCore(_:)` sends.
+    static let wakeVector: UInt = 0xF0
+
     /// This core's local APIC ID, which the I/O APIC sends interrupts to.
     static var localAPICIdentifier: UInt32 {
         mmio_read32(localAPIC + localAPICID) >> 24
@@ -160,6 +164,13 @@ extension Platform {
         Clock.sleep(milliseconds: 1)
         sendInterruptCommand(startupDelivery | assert | startPage, to: UInt32(id))
         return true
+    }
+
+    /// Sends core `number` the wake interrupt, which ends its rest in its
+    /// idle thread, as a fixed interrupt to its APIC ID. Safe holding a
+    /// lock, and in an interrupt handler.
+    static func wakeCore(_ number: Int) {
+        sendInterruptCommand(assert | UInt32(wakeVector), to: UInt32(Cores.hardwareID(of: number)))
     }
 
     /// Sends every other running core a non-maskable interrupt, which
@@ -284,15 +295,19 @@ func handleInterrupt(vector: UInt) {
     if vector == APICTimer.vector {
         let core = arch_core_number()
         core_count_tick(core)
-        guard core == 0 else {
-            Platform.endInterrupt()
-            return
+        if core == 0 {
+            Clock.tick()
         }
-        Clock.tick()
+        Threads.tick()
         Platform.endInterrupt()
         // Last, after the EOI, since switching threads here may not come
         // back until the thread runs again, and until then the local APIC
         // would hold back every interrupt below this one's priority.
+        Threads.preemptIfDue()
+        return
+    }
+    if vector == Platform.wakeVector {
+        Platform.endInterrupt()
         Threads.preemptIfDue()
         return
     }

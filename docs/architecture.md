@@ -244,7 +244,7 @@ than losing some of it.
 | Boot loader's data | Device tree at `0x44000000` with 128 MiB of RAM | `start_info` at `0x1580`, its memory map at `0x15c8` |
 | Stack | 64 KiB, after `.bss` and a 4 KiB guard page | 64 KiB, after `.bss` and a 4 KiB guard page |
 | Exception stack | 16 KiB, after the stack and a 4 KiB guard page | 16 KiB, after the stack and a 4 KiB guard page |
-| Thread stacks | 16 of 32 KiB, after the exception stack, each over a 4 KiB guard page | 16 of 32 KiB, after the exception stack, each over a 4 KiB guard page |
+| Thread stacks | 32 of 32 KiB, after the exception stack, each over a 4 KiB guard page | 32 of 32 KiB, after the exception stack, each over a 4 KiB guard page |
 | Core stacks | 7 slots of 40 KiB, after the thread stacks, one for each core after the first: a 16 KiB stack and a 16 KiB exception stack, each over a 4 KiB guard page | The same |
 | Boot map | 16 KiB in `.bss`: devices, and 1 GiB of RAM, its first 4 MiB in 4 KiB pages | 20 KiB in `.bss`: the first 1 GiB, its first 4 MiB in 4 KiB pages |
 | Page table pool | 4 level 2 tables, 16 KiB | 15 page directories, 60 KiB |
@@ -386,9 +386,10 @@ the core stacks in `linker.ld`:
 
 Each then calls `core_main`, which sets up its side of the interrupt
 controller and its own timer, at the first core's rate, sets its bit in
-the running cores, and waits for interrupts. Its ticks are counted for it
-alone, in `Cores.ticks(of:)`; only the first core's move `Clock` and
-preempt threads. The first core waits up to a second for each, sleeping
+the running cores, and starts running threads with its idle thread (see
+[Threads](#threads)). Each core counts its own ticks, in
+`Cores.ticks(of:)`, and preempts its own thread; only the first core's
+move `Clock`. The first core waits up to a second for each, sleeping
 meanwhile, and a core that doesn't start is reported, and the boot goes
 on without it:
 
@@ -397,12 +398,10 @@ Core 2 didn't start.
   hardware ID 0x0000000000000002
 ```
 
-Threads run only on the first core for now, so the others only tick.
-
 ```
 Cores 4, booted on hardware ID 0
 ...
-Cores 4 running; threads run on core 0
+Cores 4 running
 ```
 
 ## Locks
@@ -491,9 +490,10 @@ the lock. The `StoppingCores` suite checks the other cores stop ticking.
 
 A panic that starts while another is being written, on its own core or
 another, halts without writing, so a console that faults can't loop
-forever. A panic on a core that doesn't run threads ends with a line
-naming the core, `  on core 2`, rather than a thread. In a test kernel,
-a panic stops QEMU instead of halting.
+forever. When more than one core is running, a panic's next-to-last
+line names the core it happened on, `  on core 2`, before the line
+naming the thread, which the `CorePanic` suite shows for a thread on
+another core. In a test kernel, a panic stops QEMU instead of halting.
 
 [development.md](development.md#reading-a-panic) shows how to read one.
 
@@ -588,18 +588,38 @@ interrupts.
 
 ## Threads
 
-`Kernel/Core/Threads.swift` keeps a table of 17 threads, in static
-storage rather than on the heap, so the scheduler, which will run in
+`Kernel/Core/Threads.swift` keeps a table of 33 threads, in static
+storage rather than on the heap, so the scheduler, which runs in
 interrupts, never allocates, and the panic path doesn't depend on the
 heap. Entry 0 is the boot thread, which `kmain` runs on, using the boot
 stack, and records as running with `Threads.setUp()`. Entry `n` runs on
-slot `n - 1` of the pool `linker.ld` lays out: 16 slots, each a 4 KiB
+slot `n - 1` of the pool `linker.ld` lays out: 32 slots, each a 4 KiB
 guard page with a 32 KiB stack above it.
 
-`Threads.setUp()` also starts the idle thread, `idle`, in entry 1, which
-leaves 15 entries for other threads. It runs only when the running
-thread can't carry on and no other is ready, and rests the core with
-`wfi` or `hlt` until an interrupt. It waits with interrupts still
+Every core runs threads from the one table, as in xv6, rather than a
+queue of its own, as in Haiku, by my decision: each core keeps only the
+entry of the thread it's running, and any core takes any ready thread
+in its turn, so a thread may run on a different core each time. The
+table's lock, held across a switch, is what makes that safe: a thread
+that switches away is marked ready before it's off its stack, but no
+other core can pick it until the switch is done and the lock released.
+
+A thread can be pinned to one core, with `Threads.start(name:onCore:_:)`,
+and then runs only there. The boot thread is pinned to the first core,
+where `kmain` set up the timer that moves `Clock` and the devices'
+interrupts, and suites that check what one core does pin their threads
+there too. Pinning to a core that isn't running panics with `A thread
+was pinned to a core that isn't running.`, which the `BadPin` suite
+checks.
+
+`Threads.setUp()` also starts an idle thread for each core, in entries 1
+on, each pinned to its own: `Threads.idle(ofCore:)`, and `Threads.idle`
+for the first. With four cores, that leaves 28 entries for other
+threads. The first core's idle thread starts like any other; each other
+core starts its own from `core_main`, with `Threads.runOnThisCore()`,
+leaving the stack it started on for good. An idle thread runs only when
+the running thread can't carry on and no other is ready, and rests the
+core with `wfi` or `hlt` until an interrupt. It waits with interrupts still
 disabled, through `arch_idle_wait`, so an interrupt that wakes a thread
 just after the idle thread looked for one still ends the wait: `wfi`
 wakes for a masked interrupt that's pending, and `sti` lets one in only
@@ -609,15 +629,15 @@ kernel's own threads need nothing from the heap.
 
 A thread blocks by recording what it waits for in its own entry,
 `ThreadState.blocked(WaitReason)`, as Unix's sleep and wakeup do, rather
-than joining a queue, so waking means scanning the table's 17 entries
+than joining a queue, so waking means scanning the table's 33 entries
 and ending a blocked thread leaves nothing to tidy. It checks whether to
 block and blocks with interrupts off, so the wakeup can't land in
 between. A woken thread checks again, since another may have got there
 first. There are three reasons for now:
 
-- `.time(tick)`, from `Clock.sleep`. Each tick, `Clock.tick()` calls
-  `Threads.tick(now:)` in the timer's interrupt, which wakes every thread
-  whose time has come.
+- `.time(tick)`, from `Clock.sleep`. Each of the first core's ticks,
+  `Clock.tick()` calls `Threads.wakeSleepers(now:)` in the timer's
+  interrupt, which wakes every thread whose time has come.
 - `.ending(thread)`, from `Threads.join(_:)`. A thread that ends wakes
   everything joining it, and so does detaching it, after which a joiner
   throws `ThreadError.notJoinable`. When several threads join one, the
@@ -663,33 +683,45 @@ byte waiting to `Console.received(_:)`:
 The `SerialInput` suite reads a line `osmium-test` sends, and checks what
 happens when more arrives than the queue holds.
 
+A thread that becomes ready, because it started or something woke it,
+sends every other core that's resting in its idle thread the wake
+interrupt, so one takes it at once rather than at its next tick:
+software-generated interrupt 3 through the GIC on aarch64, to the core's
+bit in the GIC's target list, which each core records as it starts, and
+vector `0xF0` to the core's APIC ID on x86_64. Its handler ends the
+interrupt and calls `Threads.preemptIfDue()`, and the idle thread, whose
+wait it ended, looks for a thread to run. A woken core that can't run
+the thread, because it's pinned elsewhere, rests again.
+
 `Threads.list()` gives every thread in the table, with its ID, name,
-state, and ticks, as they were at one moment: it copies the table with
-interrupts off, then builds the list after, so the scheduler isn't held
+state, ticks, and the core a running thread is on, as they were at one
+moment: it copies the table holding its lock, then builds the list after, so the scheduler isn't held
 up while it allocates. The shell's `threads` command uses it, as a
 desktop's task list will.
 
-The same interrupt counts each tick against the thread that was
-running, which `Threads.ticksRun(of:)` reports, a measure of the
-processor time each thread has had. The idle thread's count is the time
-the core rested. The `Blocking` suite checks sleeping, blocking joins,
+Each core's timer interrupt counts its tick against the thread running
+on that core, with `Threads.tick()`, which `Threads.ticksRun(of:)`
+reports, a measure of the processor time each thread has had. An idle
+thread's count is the time its core rested. The `Blocking` suite checks sleeping, blocking joins,
 waking, and the counts.
 
-The timer preempts threads. Each thread that's switched to gets a time
-slice from the policy, one tick with `RoundRobin`, and the tick that ends
-it marks the thread's turn over. A tick that wakes a thread while the
-idle thread runs ends the idle thread's turn at once. The interrupt
-handler then switches to the next ready thread, or lets the thread carry
-on with a new turn if none is ready. So threads that never yield still
-share the core, and a sleeping thread runs within a tick of its time.
+The timer preempts threads, on each core. Each thread that's switched to
+gets a time slice from the policy, one tick with `RoundRobin`, and the
+tick that ends it marks the thread's turn over. A tick on a core whose
+idle thread runs while a thread it may take is ready ends the idle
+thread's turn at once. The interrupt handler then switches to the next
+ready thread, or lets the thread carry on with a new turn if none is
+ready. So threads that never yield still share the cores, and a
+sleeping thread runs within a tick of its time.
 
 Since any thread can be preempted, state threads share is changed
 holding a spin lock (see [Locks](#locks)): the thread table, the heap in
 `posix_memalign` and `free`, each bounded queue, and the console, where
 each `Console.write` call's text comes out whole, though a line made of
 several calls can mix with another thread's. A panic disables interrupts
-first, so nothing else runs while it's written. The `Preemption` suite checks that spinning threads share
-the core fairly, that a sleeper wakes on time beside one, that every
+and stops the other cores first, so nothing else runs while it's
+written. The `Preemption` suite checks that spinning threads share
+the cores fairly, that a sleeper wakes on time beside one, that every
 register survives preemption, and that three threads allocating at once
 leave the heap intact; without the heap's critical sections, that last
 test ends in `KERNEL PANIC: Can't free this heap memory.`
@@ -698,16 +730,18 @@ Which ready thread runs next, and for how long, is a policy, kept apart
 from the mechanism that switches threads, as in Haiku's scheduler modes.
 `SchedulingPolicy` in `Kernel/Core/SchedulingPolicy.swift` is the
 protocol, and `Threads.Policy` picks the one built in, `RoundRobin`:
-every ready thread in turn, in order round the table, one tick each. The
-idle thread is never offered to the policy.
+every ready thread in turn, in order round the table, one tick each. An
+idle thread, or a thread pinned to another core, is never offered to the
+policy.
 
 Code that mustn't be interrupted on its own core runs inside
 `withInterruptsDisabled`, in `Kernel/Core/CriticalSection.swift`, which
 puts interrupts back as it found them, so calls can nest. Other cores
 carry on, so state they could share is guarded by a spin lock instead.
 
-`Threads.start(name:_:)` takes a name and a closure that returns a
-status, prepares the thread's stack, marks it ready, and returns a
+`Threads.start(name:onCore:_:)` takes a name, optionally a core to pin
+it to, and a closure that returns a status, prepares the thread's
+stack, marks it ready, wakes a resting core, and returns a
 `ThreadID`, or throws `ThreadError.tableFull` if every entry is taken.
 An ID carries its entry's generation, which goes up each time the entry
 is reused, so an ID for a thread that's gone never names the one that
@@ -719,19 +753,26 @@ A thread ends when its closure returns or it calls
 when another thread ends it with `Threads.end(_:)`, recording
 `ThreadEnd.ended`. `end` works on a thread wherever it is, ready or
 blocked, since a blocked thread's reason is in its own entry, and wakes
-anything joining it. It refuses the boot thread and the idle thread,
-which never end, and the thread calling it, which uses `exit` instead.
+anything joining it. A thread running on another core can't be stopped
+from here, so `end` marks it ending, sends that core the wake interrupt,
+and blocks: the core ends the thread in the interrupt's handler, or, if
+the thread switches away first, `end` ends it then. It returns once the
+thread has ended either way. It refuses the boot thread and the idle
+threads, which never end, and the thread calling it, which uses `exit`
+instead.
 The ended thread never runs again, so what it allocated is leaked and
 what it held is never released, except the closure of a thread that
 hadn't started yet. The `Ending` suite checks ending busy, sleeping,
-joining, and queue-blocked threads, and the refusals.
+joining, and queue-blocked threads, and the refusals, and the `Threads`
+suite a thread spinning on another core.
 
 A thread that has ended keeps its entry until another thread calls
 `join`, which blocks until it ends, returns how it ended, and gives the
 entry back. A thread that nothing will join can be detached with
 `Threads.detach(_:)`, and then gives its entry back itself as it ends:
-on one core, with interrupts off, nothing can start a thread on its
-stack before the switch away from it is done. `join` and `detach` throw
+it holds the table's lock until the switch away from its stack is done,
+and starting a thread takes the lock, so nothing can start one on that
+stack before then. `join` and `detach` throw
 `ThreadError` for a thread that's gone, a thread joining itself, and the
 boot thread or a detached thread, which can't be joined.
 
@@ -759,7 +800,7 @@ switch. A thread that hasn't run gets the same frame from
 `arch_prepare_thread_stack`, with `thread_start` as its return address,
 which calls `thread_entry` in Swift: it turns interrupts on, runs the
 closure, and ends the thread with `Threads.exit(status:)`. A thread that
-ends when no other thread could ever run again, only the idle thread,
+ends when no other thread could ever run again, only the idle threads,
 panics with `KERNEL PANIC: No thread is left to run.` rather than idling
 forever. The `NoThreadLeft` suite checks it, and the
 `Threads` suite checks that the registers survive a switch by running
@@ -840,9 +881,10 @@ the last expects QEMU to exit with `SUITE EXPECT POWER OFF`.
   frame is larger than 4 KiB can step over the guard page and write
   below it unnoticed. An overflow of the exception stack during a panic
   halts without a message, like any panic during a panic.
-- **Threads run only on the first core.** The others start, tick, and
-  stop on a panic, but run nothing else yet, and the kernel runs on at
-  most 8. On x86_64, a core whose APIC ID is past 255 can't be started,
+- **One table for every core.** Every core takes threads from one
+  table, under one lock, which every switch, tick, and wakeup on every
+  core waits for, so it won't scale far past the 8 cores the kernel
+  runs on. A thread isn't kept on the core whose caches hold its data. On x86_64, a core whose APIC ID is past 255 can't be started,
   since it starts through the xAPIC's 8-bit destinations, and the
   startup code at `0x8000` assumes that page is free, as it is on QEMU.
 - **Every thread gets the same turn.** There are no priorities, so a
@@ -850,7 +892,7 @@ the last expects QEMU to exit with `SUITE EXPECT POWER OFF`.
   behind busy ones, up to a tick each. Two threads joining each other
   wait forever, as in Haiku, which refuses only a thread joining itself.
   A thread that ends without being joined or detached keeps its entry,
-  so 15 such threads fill the table.
+  so 28 such threads fill the table on four cores.
   A thread that calls `Threads.exit(status:)` from inside other calls
   releases nothing those calls held.
 - **Ending a thread leaks.** A thread ended with `Threads.end(_:)` never

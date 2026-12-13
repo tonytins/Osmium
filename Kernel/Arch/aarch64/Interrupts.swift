@@ -35,6 +35,15 @@ enum GIC {
     /// `Platform.stopOtherCores()` sends.
     static let stopInterruptID: UInt32 = 2
 
+    /// The software-generated interrupt that wakes a resting core to take
+    /// a ready thread, which `Platform.wakeCore(_:)` sends.
+    static let wakeInterruptID: UInt32 = 3
+
+    /// Each core's bit in GICD_ITARGETSRn and GICD_SGIR's target list, by
+    /// core number, which each core records as it starts its CPU
+    /// interface.
+    nonisolated(unsafe) private static var coreTargets = InlineArray<8, UInt32>(repeating: 0)
+
     /// Disables and clears every interrupt, gives each the same priority,
     /// and turns the distributor and this core's CPU interface on.
     static func start() {
@@ -67,6 +76,8 @@ enum GIC {
             mmio_write32(distributor + priority + register * 4, priorities)
         }
         enable(stopInterruptID)
+        enable(wakeInterruptID)
+        coreTargets[Cores.current] = ownTarget
         mmio_write32(cpuInterface + priorityMask, openMask)
         mmio_write32(cpuInterface + cpuControl, 1)
     }
@@ -153,6 +164,13 @@ enum GIC {
         mmio_write32(distributor + softwareInterrupt, (0b01 << 24) | id)
     }
 
+    /// Sends software-generated interrupt `id`, 0 to 15, to core `core`
+    /// (GICD_SGIR.TargetListFilter, bits 25:24, of 0b00, with its bit in
+    /// CPUTargetList, bits 23:16).
+    static func send(_ id: UInt32, toCore core: Int) {
+        mmio_write32(distributor + softwareInterrupt, (coreTargets[core] << 16) | id)
+    }
+
     #if KERNEL_TESTS
     /// Sends software-generated interrupt `id`, 0 to 15, to this core
     /// alone (GICD_SGIR.TargetListFilter, bits 25:24, of 0b10).
@@ -197,6 +215,12 @@ extension Platform {
     /// CPU_ON. Returns false if the firmware refused.
     static func startCore(_ number: Int) -> Bool {
         arch_psci_cpu_on(UInt64(Cores.hardwareID(of: number)), UInt64(secondary_entry_address()), UInt64(number)) == 0
+    }
+
+    /// Sends core `number` the wake interrupt, which ends its rest in its
+    /// idle thread. Safe holding a lock, and in an interrupt handler.
+    static func wakeCore(_ number: Int) {
+        GIC.send(GIC.wakeInterruptID, toCore: number)
     }
 
     /// Sends every other core the stop interrupt, which halts it. A core
@@ -251,11 +275,10 @@ func handleInterrupt() {
         GenericTimer.handleTick()
         let core = arch_core_number()
         core_count_tick(core)
-        guard core == 0 else {
-            GIC.endInterrupt(acknowledged)
-            return
+        if core == 0 {
+            Clock.tick()
         }
-        Clock.tick()
+        Threads.tick()
         GIC.endInterrupt(acknowledged)
         // Last, after the EOI, since switching threads here may not come
         // back until the thread runs again, and until then the GIC would
@@ -265,6 +288,11 @@ func handleInterrupt() {
     }
     if id == GIC.stopInterruptID, Cores.isStopping {
         Platform.halt()
+    }
+    if id == GIC.wakeInterruptID {
+        GIC.endInterrupt(acknowledged)
+        Threads.preemptIfDue()
+        return
     }
     if id == Platform.consoleInterrupt.id {
         Platform.receiveSerialInput()

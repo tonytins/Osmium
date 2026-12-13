@@ -90,7 +90,7 @@ void arch_page_tables_changed(void);
 
 // The thread table's size: the boot thread, and one thread for each stack
 // in the pool linker.ld lays out. Threads.capacity must match.
-#define THREAD_TABLE_CAPACITY 17
+#define THREAD_TABLE_CAPACITY 33
 
 // Each thread's stack pointer while it isn't running, which
 // arch_switch_threads writes. From Runtime/Threads.c.

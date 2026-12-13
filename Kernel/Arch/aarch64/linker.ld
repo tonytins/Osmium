@@ -52,7 +52,7 @@ SECTIONS
        THREAD_STACK_COUNT slots of THREAD_STACK_SLOT bytes, each a 4 KiB
        guard page that Boot.S leaves unmapped, then the stack above it.
        Kernel/Core/Stacks.swift reads the layout from these symbols. */
-    THREAD_STACK_COUNT = 16;
+    THREAD_STACK_COUNT = 32;
     THREAD_STACK_SLOT = 4K + 32K;
     .thread_stacks (NOLOAD) : ALIGN(4096) {
         __thread_stacks = .;

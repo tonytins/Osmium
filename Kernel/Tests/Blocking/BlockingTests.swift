@@ -1,7 +1,11 @@
+/// Guards what this suite's threads share, which may run on other cores
+/// at the same time.
+private let shared = SpinLock()
+
 /// Threads that block, in `Clock.sleep` and `Threads.join(_:)`, let other
 /// threads run, or the core rest, until what they wait for happens. The
 /// timer runs, so threads can be preempted: they change shared variables
-/// only in critical sections, and the tests wait for a state rather than
+/// only holding a lock, and the tests wait for a state rather than
 /// expect it after one switch.
 enum Suite {
     static let name: StaticString = "Blocking"
@@ -23,7 +27,7 @@ enum Suite {
             for milliseconds in [60, 20, 40] {
                 guard let thread = try? Threads.start(name: "sleeper", {
                     Clock.sleep(milliseconds: UInt(milliseconds))
-                    withInterruptsDisabled { woke.append(milliseconds) }
+                    shared.withLock { woke.append(milliseconds) }
                     return 0
                 }) else {
                     context.expect(false, "every sleeper starts")
@@ -89,14 +93,14 @@ enum Suite {
                 guard let joiner = try? Threads.start(name: "joiner", {
                     do throws(ThreadError) {
                         let end = try Threads.join(target)
-                        withInterruptsDisabled {
+                        shared.withLock {
                             if case .returned(let status) = end {
                                 statuses.append(status)
                             }
                             results.append(nil)
                         }
                     } catch {
-                        withInterruptsDisabled { results.append(error) }
+                        shared.withLock { results.append(error) }
                     }
                     return 0
                 }) else {
