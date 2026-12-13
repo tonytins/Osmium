@@ -149,6 +149,19 @@ primary_entry:
     sub     x1, x1, x2
     lsr     x1, x1, #12
     str     xzr, [x0, x1, lsl #3]
+    // And the guard page at the start of each slot in the thread stack
+    // pool, THREAD_STACK_SLOT bytes apart (linker.ld).
+    ldr     x1, =__thread_stacks
+    ldr     x3, =__thread_stacks_end
+    ldr     x4, =THREAD_STACK_SLOT
+6:  cmp     x1, x3
+    b.hs    7f
+    sub     x5, x1, x2
+    lsr     x5, x5, #12
+    str     xzr, [x0, x5, lsl #3]
+    add     x1, x1, x4
+    b       6b
+7:
 
     // .bss and the stacks were written with the caches off. Invalidate any
     // stale lines a boot loader left for them, so turning the caches on

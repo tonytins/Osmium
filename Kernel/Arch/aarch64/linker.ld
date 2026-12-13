@@ -48,6 +48,18 @@ SECTIONS
         __exception_stack_top = .;
     }
 
+    /* Every thread but the boot thread runs on a stack from this pool:
+       THREAD_STACK_COUNT slots of THREAD_STACK_SLOT bytes, each a 4 KiB
+       guard page that Boot.S leaves unmapped, then the stack above it.
+       Kernel/Core/Stacks.swift reads the layout from these symbols. */
+    THREAD_STACK_COUNT = 16;
+    THREAD_STACK_SLOT = 4K + 32K;
+    .thread_stacks (NOLOAD) : ALIGN(4096) {
+        __thread_stacks = .;
+        . += THREAD_STACK_COUNT * THREAD_STACK_SLOT;
+        __thread_stacks_end = .;
+    }
+
     __kernel_end = .;
     /* The Image header's image_size: how much memory the loader must leave
        free for the kernel, .bss and stacks included. */

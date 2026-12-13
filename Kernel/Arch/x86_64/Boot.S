@@ -91,6 +91,17 @@ _start:
     mov     $__exception_stack_guard, %eax
     shr     $12, %eax
     movl    $0, kernel_page_tables(, %eax, 8)
+    // And the guard page at the start of each slot in the thread stack
+    // pool, THREAD_STACK_SLOT bytes apart (linker.ld).
+    mov     $__thread_stacks, %eax
+2:  cmp     $__thread_stacks_end, %eax
+    jae     3f
+    mov     %eax, %ecx
+    shr     $12, %ecx
+    movl    $0, kernel_page_tables(, %ecx, 8)
+    add     $THREAD_STACK_SLOT, %eax
+    jmp     2b
+3:
 
     // CR4: PAE (bit 5) for long mode; OSFXSR (bit 9) and OSXMMEXCPT
     // (bit 10) for SSE, which Swift and clang use for copies.

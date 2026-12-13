@@ -84,7 +84,8 @@ at `0x40000000` puts the device tree's address in `x0`, zeroes `x1` to
      write-back cached memory. It holds the kernel and the device tree.
      A level 2 table maps it in 2 MiB blocks, except its first 4 MiB,
      which hold the kernel and are mapped in 4 KiB pages through two
-     level 3 tables, so the guard page under each stack can be left out.
+     level 3 tables, so the guard page under each stack, the thread
+     stacks included, can be left out.
 
    `Boot.S` invalidates the data cache over `.bss` and the stacks first,
    since it wrote them with the caches off.
@@ -136,8 +137,8 @@ paging off and no stack. SeaBIOS runs first; with `-display none`, as
 2. `.bss` is zeroed, and the first 1 GiB is mapped one to one with 2 MiB
    pages: one PML4 entry, one PDPT entry, and 512 page directory entries.
    The first 4 MiB, which hold the kernel, are mapped in 4 KiB pages
-   instead, through two page tables, so the guard page under each stack
-   can be left out.
+   instead, through two page tables, so the guard page under each stack,
+   the thread stacks included, can be left out.
 3. `CR4` turns on PAE and SSE, `CR3` gets the page tables, `EFER.LME`
    allows long mode, and `CR0.PG` turns on paging, which enters it.
 4. A 64-bit GDT is loaded, and a far jump starts 64-bit code.
@@ -212,9 +213,10 @@ than losing some of it.
 | Boot loader's data | Device tree at `0x44000000` with 128 MiB of RAM | `start_info` at `0x1580`, its memory map at `0x15c8` |
 | Stack | 64 KiB, after `.bss` and a 4 KiB guard page | 64 KiB, after `.bss` and a 4 KiB guard page |
 | Exception stack | 16 KiB, after the stack and a 4 KiB guard page | 16 KiB, after the stack and a 4 KiB guard page |
+| Thread stacks | 16 of 32 KiB, after the exception stack, each over a 4 KiB guard page | 16 of 32 KiB, after the exception stack, each over a 4 KiB guard page |
 | Boot map | 16 KiB in `.bss`: devices, and 1 GiB of RAM, its first 4 MiB in 4 KiB pages | 20 KiB in `.bss`: the first 1 GiB, its first 4 MiB in 4 KiB pages |
 | Page table pool | 4 level 2 tables, 16 KiB | 15 page directories, 60 KiB |
-| Image size, with stacks | 152 KiB | 196 KiB |
+| Image size, with stacks | 728 KiB | 772 KiB |
 
 The kernel must end within the first 4 MiB of RAM, which `linker.ld`
 checks, since that's what the boot map maps in 4 KiB pages.
@@ -340,7 +342,20 @@ Interrupts, which do return, run on the interrupted code's stack instead.
 Under each stack is a 4 KiB guard page the boot map leaves out. Running
 off the end of a stack faults there, and the handler reports
 `KERNEL PANIC: Stack overflow.` instead of a page fault or data abort,
-as the `StackOverflow` suite checks.
+with a line saying which stack overflowed: the boot stack, the exception
+stack, or a thread stack by its slot in the pool. The `StackOverflow`
+suite checks the boot stack, and `ThreadStackGuard` the last slot in the
+pool.
+
+## Threads
+
+Threads are arriving in 0.3, and so far only their bookkeeping exists.
+`Kernel/Core/Threads.swift` keeps a table of 17 entries, fixed in size so
+the scheduler, which will run in interrupts, never allocates. Entry 0 is
+the boot thread, which `kmain` runs on, using the boot stack; `kmain`
+records it as running with `Threads.start()`. Each other entry will take
+a stack from the pool `linker.ld` lays out: 16 slots, each a 4 KiB guard
+page with a 32 KiB stack above it. Nothing switches threads yet.
 
 A panic that starts while another is being written halts without writing,
 so a console that faults can't loop forever. In a test kernel, a panic

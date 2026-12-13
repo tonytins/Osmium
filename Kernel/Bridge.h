@@ -45,6 +45,25 @@ static inline uintptr_t exception_stack_guard_address(void) {
     return (uintptr_t)__exception_stack_guard;
 }
 
+// The thread stack pool and the size of each slot in it, guard page
+// included, from the linker script. THREAD_STACK_SLOT is an absolute
+// symbol, so its address is its value. Boot.S leaves the first 4 KiB of
+// every slot unmapped.
+static inline uintptr_t thread_stacks_start_address(void) {
+    extern char __thread_stacks[];
+    return (uintptr_t)__thread_stacks;
+}
+
+static inline uintptr_t thread_stacks_end_address(void) {
+    extern char __thread_stacks_end[];
+    return (uintptr_t)__thread_stacks_end;
+}
+
+static inline uintptr_t thread_stack_slot_size(void) {
+    extern char THREAD_STACK_SLOT[];
+    return (uintptr_t)THREAD_STACK_SLOT;
+}
+
 // The page tables each Boot.S builds in .bss. boot_page_table is the table
 // Swift adds RAM to: the level 1 table on aarch64, and the page directory
 // pointer table under the first PML4 entry on x86_64. The pool holds

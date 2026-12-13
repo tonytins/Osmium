@@ -8,7 +8,7 @@ running on bare metal for `aarch64` and `x86_64` under QEMU.
 - `Kernel/Core/` holds portable Swift that every kernel shares: the console,
   number formatting, `panic`, the memory map, the readers for the device
   tree and PVH's `start_info`, mapping RAM, the page allocator, the
-  heap, and the tick count.
+  heap, the tick count, and the thread table and its stack pool.
 - `Kernel/Arch/<arch>/` holds one architecture: `Boot.S`, `linker.ld`,
   `arch.mk`, `Platform.swift`, and `Exceptions.swift`. What each folder must
   provide is in [Kernel/Arch/README.md](Kernel/Arch/README.md). `ARCH` picks

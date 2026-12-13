@@ -59,6 +59,13 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write(decimal: UInt(pageAllocator.recordPages))
     Console.write(" holding the page allocator's records\n")
 
+    Threads.start()
+    Console.write("Thread stacks ")
+    Console.write(decimal: UInt(StackPool.count))
+    Console.write(" of ")
+    writeSize(StackPool.slotSize - pageSize)
+    Console.write(", each over a guard page\n")
+
     Platform.startInterrupts()
     Platform.startTimer(ticksPerSecond: Clock.ticksPerSecond)
     Console.write("Timer ticking at ")

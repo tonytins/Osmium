@@ -16,11 +16,16 @@ choosing the folder is the choice of architecture.
 - `linker.ld`: the memory layout. It defines `__kernel_start`,
   `__kernel_end`, `__bss_start`, `__bss_end`, `__stack_top`,
   `__exception_stack_top`, and `__stack_guard` and
-  `__exception_stack_guard`, the 4 KiB guard page under each stack. aarch64's also defines `__kernel_size` for its
+  `__exception_stack_guard`, the 4 KiB guard page under each stack. It
+  also lays out the thread stack pool, `__thread_stacks` to
+  `__thread_stacks_end`, in slots of `THREAD_STACK_SLOT` bytes, each a
+  4 KiB guard page with a stack above it, and defines
+  `THREAD_STACK_COUNT`, which must match `Threads.capacity` less one. aarch64's also defines `__kernel_size` for its
   Image header.
 - `Boot.S`: `_start`, which sets up the stack, zeroes `.bss`, maps
-  `Platform.mappedMemory` one to one, except the two guard pages, which
-  it leaves unmapped, installs the exception handlers, and
+  `Platform.mappedMemory` one to one, except the guard pages under the
+  two stacks and at the start of each thread stack slot, which it leaves
+  unmapped, installs the exception handlers, and
   calls `kmain` on the first core only, with the address of whatever the
   boot loader passed, or 0 if it passed nothing. It sends every
   interrupt to `arch_interrupt`, on the interrupted code's stack, saving

@@ -8,6 +8,8 @@
 ///   - faultAddress: CR2, the address a page fault tried to reach.
 @_cdecl("arch_exception")
 func handleException(vector: UInt, errorCode: UInt, address: UInt, faultAddress: UInt) -> Never {
+    // A page fault in a stack's guard page is a stack overflow.
+    let overflowed = vector == 14 ? GuardedStack(guardPageHolding: faultAddress) : nil
     let message: StaticString = switch vector {
     case 0: "Divide error"
     case 1: "Debug exception"
@@ -24,7 +26,7 @@ func handleException(vector: UInt, errorCode: UInt, address: UInt, faultAddress:
     case 11: "Segment not present"
     case 12: "Stack-segment fault"
     case 13: "General protection fault"
-    case 14 where isStackGuard(faultAddress): "Stack overflow."
+    case 14 where overflowed != nil: "Stack overflow."
     case 14: "Page fault"
     case 16: "x87 floating-point error"
     case 17: "Alignment check"
@@ -47,6 +49,7 @@ func handleException(vector: UInt, errorCode: UInt, address: UInt, faultAddress:
             Console.write(hex: faultAddress)
         }
         Console.write("\n")
+        overflowed?.writeOverflow()
     }
 }
 

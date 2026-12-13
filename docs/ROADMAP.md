@@ -1,6 +1,6 @@
 # Osmium roadmap
 
-> **Last updated:** 2026-12-13 · **Latest release:** 0.2, Canopus, complete, not yet tagged · **Next:** 0.3, Rigil Kentaurus, considered
+> **Last updated:** 2026-12-13 · **Latest release:** 0.2, Canopus, complete, not yet tagged · **In development:** 0.3, Rigil Kentaurus
 
 Where Osmium is going: the release in development, the ones after it, and
 ideas not yet given a release. How the kernel works today, and what it can't
@@ -38,7 +38,7 @@ stage to the next, and add a line to the revision history.
 |---|---|---|---|
 | 0.1 | Sirius | complete, not yet tagged | The foundations: booting on aarch64 and x86_64 under QEMU, panics, kernel test suites, CI, debugging, and docs |
 | 0.2 | Canopus | complete, not yet tagged | Memory and time: knowing the machine, versions, a heap, paging, interrupts, and timers |
-| 0.3 | Rigil Kentaurus | considered | Tasks and input |
+| 0.3 | Rigil Kentaurus | in development | Tasks and input |
 | 0.4 | Arcturus | considered | Graphics and the keyboard |
 | 0.5 | Vega | considered | The desktop |
 
@@ -109,7 +109,7 @@ know how much memory it had. Linux's `Image` format gets one.
 
 ## 0.3, Rigil Kentaurus
 
-Considered. Tasks and input: threads and a scheduler, input on the serial
+In development. Tasks and input: threads and a scheduler, input on the serial
 port, and a shell there to drive the kernel by hand. Threads are built for
 the desktop that comes later, with names, exit statuses, and ending one
 thread from another, so a task list and apps won't need a new interface.
@@ -123,7 +123,7 @@ copied from it.
   interrupts, never allocates.
 - [ ] A context switch on each architecture, a start trampoline,
   `yield`, and the boot context as the idle thread.
-- [ ] A stack for each thread, from a pool in the first 4 MiB, with a
+- [x] A stack for each thread, from a pool in the first 4 MiB, with a
   guard page under it.
 - [ ] Names, shown in panics, and an exit status with how the thread
   ended, which a thread can wait for with `join`. Threads nobody joins
@@ -216,6 +216,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | 0.3, Rigil Kentaurus, is in development, and 0.3.1xx begins, with `GitVersion.txt` at `0.3.100`: the stack pool and the thread table, then switching threads, then names, `join`, and exit statuses. Each `linker.ld` lays out 16 thread stacks of 32 KiB, each over a guard page `Boot.S` leaves unmapped, and a stack overflow now says which stack ran out, which a new `ThreadStackGuard` suite checks for the pool. The boot thread is entry 0 of a fixed table, which a new `Threads` suite checks. |
 | 2026-12-13 | minor | 0.3, Rigil Kentaurus, gets its plan, by my decision, and stays considered: threads built for the coming desktop (names, `join` and exit statuses, ending a thread), preemptive scheduling with a blocking queue, input on the serial port, and a serial shell. The real keyboard moves to 0.4, Arcturus, beside the framebuffer. |
 | 2026-12-13 | minor | Uptime and `sleep` land, completing 0.2.4xx and with it 0.2, Canopus, now complete, not yet tagged. `Clock.uptime` counts milliseconds in 10 ms ticks, and `Clock.sleep(milliseconds:)` rests the core between ticks for at least the time asked. A new `Time` suite checks both, and the tick rate, against the generic timer's count or the PIT. |
 | 2026-12-13 | minor | Timers tick at 100 Hz on both architectures: aarch64's generic virtual timer, and x86_64's local APIC timer, measured against the PIT at boot. A timer that never ticks panics with `The timer isn't ticking.`, which a new `StoppedTimer` suite checks, and a new `Timer` suite checks that interrupts keep every register, with test kernels overwriting the ones a function may change on every interrupt. |
