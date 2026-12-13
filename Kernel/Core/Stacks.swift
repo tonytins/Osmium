@@ -34,6 +34,10 @@ enum GuardedStack: Equatable {
     case exception
     /// A stack from the thread stack pool.
     case thread(slot: Int)
+    /// The stack a core after the first starts on.
+    case core(Int)
+    /// The stack a core after the first handles exceptions on.
+    case coreException(Int)
 
     /// The stack whose guard page holds `address`, or nil if it isn't in a
     /// guard page. The exception handlers use it to report a fault there
@@ -46,6 +50,10 @@ enum GuardedStack: Equatable {
         }
         if Self.isInPage(address, exception_stack_guard_address()) {
             self = .exception
+            return
+        }
+        if let stack = Self.coreStack(guardPageHolding: address) {
+            self = stack
             return
         }
         let start = thread_stacks_start_address()
@@ -71,8 +79,36 @@ enum GuardedStack: Equatable {
         case .thread(let slot):
             Console.write("thread stack ")
             Console.write(decimal: UInt(slot))
+        case .core(let number):
+            Console.write("core ")
+            Console.write(decimal: UInt(number))
+            Console.write("'s stack")
+        case .coreException(let number):
+            Console.write("core ")
+            Console.write(decimal: UInt(number))
+            Console.write("'s exception stack")
         }
         Console.write("\n")
+    }
+
+    /// The core stack whose guard page holds `address`. Core n's slot is
+    /// the (n - 1)th, a guard page at its start and another under its
+    /// exception stack, at its end (linker.ld).
+    private static func coreStack(guardPageHolding address: UInt) -> GuardedStack? {
+        let start = core_stacks_start_address()
+        guard address >= start, address < core_stacks_end_address() else {
+            return nil
+        }
+        let slotSize = core_stack_slot_size()
+        let slot = (address - start) / slotSize
+        let slotStart = start + slot * slotSize
+        if isInPage(address, slotStart) {
+            return .core(Int(slot) + 1)
+        }
+        if isInPage(address, slotStart + slotSize - core_exception_stack_size() - pageSize) {
+            return .coreException(Int(slot) + 1)
+        }
+        return nil
     }
 
     private static func isInPage(_ address: UInt, _ page: UInt) -> Bool {

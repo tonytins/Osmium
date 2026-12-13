@@ -8,6 +8,10 @@
 ///   - faultAddress: CR2, the address a page fault tried to reach.
 @_cdecl("arch_exception")
 func handleException(vector: UInt, errorCode: UInt, address: UInt, faultAddress: UInt) -> Never {
+    // The non-maskable interrupt `Platform.stopOtherCores()` sends.
+    if vector == 2, Cores.isStopping {
+        Platform.halt()
+    }
     // A page fault in a stack's guard page is a stack overflow.
     let overflowed = vector == 14 ? GuardedStack(guardPageHolding: faultAddress) : nil
     let message: StaticString = switch vector {

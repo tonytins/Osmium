@@ -21,19 +21,28 @@ choosing the folder is the choice of architecture.
   also lays out the thread stack pool, `__thread_stacks` to
   `__thread_stacks_end`, in slots of `THREAD_STACK_SLOT` bytes, each a
   4 KiB guard page with a stack above it, and defines
-  `THREAD_STACK_COUNT`, which must match `Threads.capacity` less one. aarch64's also defines `__kernel_size` for its
-  Image header.
+  `THREAD_STACK_COUNT`, which must match `Threads.capacity` less one,
+  and the core stacks, `__core_stacks` to `__core_stacks_end`, seven
+  slots of `CORE_STACK_SLOT` bytes, one for each core after the first:
+  a guard page, the core's stack, another guard page, and
+  `CORE_EXCEPTION_STACK` bytes of exception stack. aarch64's also defines
+  `__kernel_size` for its Image header.
 - `Boot.S`: `_start`, which sets up the stack, sets the register
   `arch_core_number` reads to give 0, zeroes `.bss`, maps
   `Platform.mappedMemory` one to one, except the guard pages under the
   two stacks and at the start of each thread stack slot, which it leaves
   unmapped, installs the exception handlers, and
   calls `kmain` on the first core only, with the address of whatever the
-  boot loader passed, or 0 if it passed nothing. It sends every
+  boot loader passed, or 0 if it passed nothing. Each core after the
+  first starts where `Platform.startCore` sends it, gets its number, the
+  register `arch_core_number` reads, its stacks, and its exception
+  handlers, turns on the boot map, and calls `core_main` with its number,
+  on its stack from the core stacks, leaving both guard pages in its slot
+  unmapped. It sends every
   interrupt to `arch_interrupt`, on the interrupted code's stack, saving
   and restoring every register a Swift function may change, SIMD
   registers included, and returning to the interrupted code. Each
-  exception handler runs on the exception stack without touching the stack that faulted, so a bad stack
+  exception handler runs on its core's exception stack without touching the stack that faulted, so a bad stack
   pointer is still reported, and calls `arch_exception`. Test kernels call
   `fault_on_stack`, which moves the stack pointer to the given address and
   writes to the stack, for the `BadStack` suite, and also
@@ -56,9 +65,12 @@ choosing the folder is the choice of architecture.
   `panic` with a description and the faulting address. A Swift runtime
   trap should say so, since it's the most common cause.
 - `Interrupts.swift`: `arch_interrupt`, exported with `@_cdecl`, which
-  returns for a spurious interrupt, calls `Clock.tick()` for the timer's,
-  then, after its end of interrupt, `Threads.preemptIfDue()`, which may
-  switch threads, and panics with `Unexpected interrupt` for any other, and the interrupt
+  returns for a spurious interrupt, and for the timer's counts the tick
+  for its core with `core_count_tick` and, on core 0 only, calls
+  `Clock.tick()`, then, after its end of interrupt,
+  `Threads.preemptIfDue()`, which may switch threads. It halts for the
+  interrupt `stopOtherCores()` sends, once `Cores.isStopping` is set, and
+  panics with `Unexpected interrupt` for any other, and the interrupt
   controller's setup, in an extension of `Platform`. In test kernels it
   calls `scramble_caller_saved_registers` first.
 - `Timer.swift`: the timer, and its members of `Platform`.
@@ -80,6 +92,10 @@ choosing the folder is the choice of architecture.
   | `static func startInterrupts()` | Sets up the interrupt controller, routes the console UART's interrupt to this core, and enables interrupts. Called once, after the page allocator is set up |
   | `static func waitForInterrupt()` | Waits until an interrupt arrives (`wfi`, `hlt`) |
   | `static func startTimer(ticksPerSecond: UInt)` | Starts a timer whose interrupt calls `Clock.tick()` that often, then calls `waitForTick()`. Called once, after `startInterrupts()` |
+  | `static func startCore(_ number: Int) -> Bool` | Asks for core `number` to start, at the entry in `Boot.S` that calls `core_main`. Returns false if it can't be asked; the core may still not start. Called by `Cores.startOthers()`, from a thread, which may sleep |
+  | `static func startCoreInterrupts()` | Sets up this core's side of the interrupt controller, on a core after the first |
+  | `static func startCoreTimer()` | Starts this core's timer at the rate `startTimer` set, on a core after the first |
+  | `static func stopOtherCores()` | Sends every other running core, and no core that wasn't started, an interrupt that halts it once `Cores.isStopping` is set; one that reaches a core with interrupts disabled where the platform has one. Must not allocate or take a lock |
   | `static func waitForTick()` | Waits for the next tick, and calls `timerIsntTicking()` if none comes within about ten ticks' time, measured without interrupts |
   | `static func exitQEMU(status: UInt8) -> Never` | Stops QEMU with an exit status; test kernels only |
   | `static func interruptSelf()` | Sends this core an interrupt that nothing handles; test kernels only |
@@ -90,6 +106,7 @@ choosing the folder is the choice of architecture.
 `arch_set_core_number`, which keep the core's number in a register only
 the kernel uses, `arch_core_hardware_id`, the ID the firmware lists the
 core by, and `arch_spin_hint`, which a core runs while it waits for a
-spin lock.
+spin lock. `Kernel/Runtime/Cores.c` holds `core_hardware_ids`, each
+core's hardware ID by number, and `core_ticks`, each core's timer ticks.
 
 If a folder is missing a member, the build fails with an error naming it.

@@ -18,8 +18,8 @@ results, and CI runs them on every push and pull request.
 The kernel maps all its RAM and has a heap, so it can use classes, `Array`,
 and `String`. Interrupts are on, a timer ticks 100 times a second for its
 uptime and `sleep`, what arrives on the serial port is kept for a
-thread to read, and an unexpected interrupt panics. The kernel finds
-every core, but only the first runs yet. See
+thread to read, and an unexpected interrupt panics. The kernel starts
+every core, but threads run only on the first yet. See
 [Current limits](docs/architecture.md#current-limits), and the
 [roadmap](docs/ROADMAP.md) for what's next.
 
@@ -70,7 +70,7 @@ PASS Blocking: 7 of 7 tests passed
 PASS BootMemory: 9 of 9 tests passed
 PASS BoundedQueue: 8 of 8 tests passed
 PASS ConsoleInput: 4 of 4 tests passed
-PASS Cores: 6 of 6 tests passed
+PASS Cores: 9 of 9 tests passed
 PASS DeviceTree: 37 of 37 tests passed
 PASS Ending: 9 of 9 tests passed
 PASS Faults: panicked as expected (Data abort)
@@ -101,6 +101,7 @@ PASS SpinLockTakenTwice: panicked as expected (A core took a spin lock it alread
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)
+PASS StoppingCores: 1 of 1 tests passed
 PASS SwiftTypes: 4 of 4 tests passed
 PASS ThreadStackGuard: panicked as expected (Stack overflow.)
 PASS ThreadStackOverflow: panicked as expected (Stack overflow.)

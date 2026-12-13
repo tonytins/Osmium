@@ -64,8 +64,10 @@ at `0x40000000` puts the device tree's address in `x0`, zeroes `x1` to
 `x3`, and jumps to the kernel at EL1 with the MMU and caches off.
 
 1. `Boot.S` keeps `x0` for `kmain`.
-2. Cores other than the first (by `MPIDR_EL1.Aff0`) wait in `wfe` for good.
-   On `virt`, they start powered off anyway.
+2. Cores other than the first (by `MPIDR_EL1.Aff0`) that arrive here wait
+   in `wfe` for good. On `virt` they start powered off, and
+   `Cores.startOthers()` starts each at `secondary_entry` instead (see
+   [Cores](#cores)).
 3. The kernel isn't position independent, so it compares where it's running
    (`adr`) with its link address. If they differ, it writes a panic message
    to the UART from assembly and stops. It does the same if the CPU can't
@@ -87,7 +89,7 @@ at `0x40000000` puts the device tree's address in `x0`, zeroes `x1` to
      A level 2 table maps it in 2 MiB blocks, except its first 4 MiB,
      which hold the kernel and are mapped in 4 KiB pages through two
      level 3 tables, so the guard page under each stack, the thread
-     stacks included, can be left out.
+     and core stacks included, can be left out.
 
    `Boot.S` invalidates the data cache over `.bss` and the stacks first,
    since it wrote them with the caches off.
@@ -149,14 +151,14 @@ paging off and no stack. SeaBIOS runs first; with `-display none`, as
    pages: one PML4 entry, one PDPT entry, and 512 page directory entries.
    The first 4 MiB, which hold the kernel, are mapped in 4 KiB pages
    instead, through two page tables, so the guard page under each stack,
-   the thread stacks included, can be left out.
+   the thread and core stacks included, can be left out.
 3. `CR4` turns on PAE and SSE, `CR3` gets the page tables, `EFER.LME`
    allows long mode, and `CR0.PG` turns on paging, which enters it.
 4. A 64-bit GDT is loaded, and a far jump starts 64-bit code, which points
    the GS base at entry 0 of `core_numbers`, so the core's number reads
    as 0 (see [Cores](#cores)).
-5. The TSS's interrupt stack table entry 1 is set to the exception stack,
-   `ltr` loads the TSS, and the IDT's 32 exception entries are filled in,
+5. The first core's TSS's interrupt stack table entry 1 is set to the
+   exception stack, `ltr` loads the TSS, and the IDT's 32 exception entries are filled in,
    each using that entry. Entries 32 to 255, the interrupts, run on the
    interrupted code's stack. Then `kmain` runs with
    `start_info`'s address. After the banner,
@@ -243,9 +245,10 @@ than losing some of it.
 | Stack | 64 KiB, after `.bss` and a 4 KiB guard page | 64 KiB, after `.bss` and a 4 KiB guard page |
 | Exception stack | 16 KiB, after the stack and a 4 KiB guard page | 16 KiB, after the stack and a 4 KiB guard page |
 | Thread stacks | 16 of 32 KiB, after the exception stack, each over a 4 KiB guard page | 16 of 32 KiB, after the exception stack, each over a 4 KiB guard page |
+| Core stacks | 7 slots of 40 KiB, after the thread stacks, one for each core after the first: a 16 KiB stack and a 16 KiB exception stack, each over a 4 KiB guard page | The same |
 | Boot map | 16 KiB in `.bss`: devices, and 1 GiB of RAM, its first 4 MiB in 4 KiB pages | 20 KiB in `.bss`: the first 1 GiB, its first 4 MiB in 4 KiB pages |
 | Page table pool | 4 level 2 tables, 16 KiB | 15 page directories, 60 KiB |
-| Image size, with stacks | 728 KiB | 772 KiB |
+| Image size, with stacks | 1048 KiB | 1096 KiB |
 
 The kernel must end within the first 4 MiB of RAM, which `linker.ld`
 checks, since that's what the boot map maps in 4 KiB pages.
@@ -342,19 +345,19 @@ toolchain, and `--gc-sections` keeps only the tables a kernel uses: a
 kernel using `String` is about 750 KiB larger. `Dictionary` and `Set` seed
 their hashing from `arc4random_buf`, which `Kernel/Runtime/Runtime.c`
 provides with a fixed sequence, so a `Dictionary`'s order is the same on
-every run. Neither allocator is safe to call from two cores or from an
-interrupt handler, so interrupt handlers never allocate.
+every run. Both allocators are guarded by `memoryLock` (see
+[Locks](#locks)). Interrupt handlers still never allocate.
 
 ## Cores
 
 `Cores`, in `Kernel/Core/Cores.swift`, records the cores
 `Platform.start` finds: the device tree's `/cpus` on aarch64, and ACPI's
-MADT on x86_64, by their hardware IDs, MPIDR affinity and APIC ID. `make
-run` and the suites boot QEMU with `-smp 4`, so there are four. Only the
-first core runs; the others are found and counted, but not started. The
-kernel runs on at most 8 (`Cores.capacity`, and `CORE_CAPACITY` in
-`Bridge.h`): a machine with more keeps the first 8 it lists, counting the
-rest, and the boot prints both.
+MADT on x86_64, by their hardware IDs, MPIDR affinity and APIC ID, which
+it keeps in `core_hardware_ids`, in `Kernel/Runtime/Cores.c`. `make run`
+and the suites boot QEMU with `-smp 4`, so there are four. The kernel runs
+on at most 8 (`Cores.capacity`, and `CORE_CAPACITY` in `Bridge.h`): a
+machine with more keeps the first 8 it lists, counting the rest, and the
+boot prints both.
 
 Each core has a number: 0 for the core the kernel booted on, then the
 rest in the order the firmware lists them. A core reads its own number
@@ -364,8 +367,42 @@ points at the core's entry in `core_numbers`, in
 `Kernel/Runtime/Cores.c`, so `%gs:0` is its number. Each `Boot.S` sets
 the first core's before any Swift runs, since spin locks use it.
 
+Once the timer ticks, `kmain` calls `Cores.startOthers()`, which starts
+the rest one at a time, each on its own stack and exception stack from
+the core stacks in `linker.ld`:
+
+- **aarch64**: PSCI `CPU_ON`, through `hvc`, starts the core at
+  `secondary_entry` in `Boot.S`, with its number as the context ID in
+  `x0`. It sets `TPIDR_EL1`, its stack, and `VBAR_EL1`, and turns the MMU
+  on with the first core's boot map.
+- **x86_64**: `Platform.startCore` copies `ap_trampoline` from `Boot.S` to
+  `0x8000`, in the first 1 MiB the kernel never hands out, and sends the
+  core INIT, then two startup IPIs with vector `0x08`, as the SDM's
+  multiprocessor protocol does. The core starts there in real mode and
+  goes straight to 64-bit mode with the boot map, then `ap_long_mode`
+  looks its APIC ID up in `core_hardware_ids` to find its number, sets the
+  GS base, its stack, and its own TSS, whose interrupt stack table entry
+  1 is its exception stack, and loads the IDT.
+
+Each then calls `core_main`, which sets up its side of the interrupt
+controller and its own timer, at the first core's rate, sets its bit in
+the running cores, and waits for interrupts. Its ticks are counted for it
+alone, in `Cores.ticks(of:)`; only the first core's move `Clock` and
+preempt threads. The first core waits up to a second for each, sleeping
+meanwhile, and a core that doesn't start is reported, and the boot goes
+on without it:
+
 ```
-Cores 4, booted on hardware ID 0; only that one runs for now
+Core 2 didn't start.
+  hardware ID 0x0000000000000002
+```
+
+Threads run only on the first core for now, so the others only tick.
+
+```
+Cores 4, booted on hardware ID 0
+...
+Cores 4 running; threads run on core 0
 ```
 
 ## Locks
@@ -435,13 +472,28 @@ Under each stack is a 4 KiB guard page the boot map leaves out. Running
 off the end of a stack faults there, and the handler reports
 `KERNEL PANIC: Stack overflow.` instead of a page fault or data abort,
 with a line saying which stack overflowed: the boot stack, the exception
-stack, or a thread stack by its slot in the pool. The `StackOverflow`
+stack, a thread stack by its slot in the pool, or a core's stack or
+exception stack by its number. The `StackOverflow`
 suite checks the boot stack, and `ThreadStackGuard` the last slot in the
 pool.
 
-A panic that starts while another is being written halts without writing,
-so a console that faults can't loop forever. In a test kernel, a panic
-stops QEMU instead of halting.
+A panic stops the other cores first. Each running core but the one
+panicking is sent an interrupt that halts it once `Cores.isStopping` is
+set: software-generated interrupt 2 through the GIC on aarch64, and a
+non-maskable interrupt on x86_64, which reaches a core even with its
+interrupts disabled. x86_64 sends it to each running core by its APIC ID:
+sent to all but itself, it would reach cores past the capacity that were
+never started too, and QEMU resets the machine when one of those takes
+it. An aarch64 core waiting for a spin lock with
+interrupts disabled can't take it, so a core waiting for a lock halts by
+itself once another core has panicked, since the panicking core may hold
+the lock. The `StoppingCores` suite checks the other cores stop ticking.
+
+A panic that starts while another is being written, on its own core or
+another, halts without writing, so a console that faults can't loop
+forever. A panic on a core that doesn't run threads ends with a line
+naming the core, `  on core 2`, rather than a thread. In a test kernel,
+a panic stops QEMU instead of halting.
 
 [development.md](development.md#reading-a-panic) shows how to read one.
 
@@ -788,8 +840,11 @@ the last expects QEMU to exit with `SUITE EXPECT POWER OFF`.
   frame is larger than 4 KiB can step over the guard page and write
   below it unnoticed. An overflow of the exception stack during a panic
   halts without a message, like any panic during a panic.
-- **Only the first core runs.** The others are found and counted at
-  boot, but not started, and the kernel runs on at most 8.
+- **Threads run only on the first core.** The others start, tick, and
+  stop on a panic, but run nothing else yet, and the kernel runs on at
+  most 8. On x86_64, a core whose APIC ID is past 255 can't be started,
+  since it starts through the xAPIC's 8-bit destinations, and the
+  startup code at `0x8000` assumes that page is free, as it is on QEMU.
 - **Every thread gets the same turn.** There are no priorities, so a
   thread that matters more, such as one reading input, waits its turn
   behind busy ones, up to a tick each. Two threads joining each other

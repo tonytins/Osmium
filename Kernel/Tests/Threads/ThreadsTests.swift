@@ -34,7 +34,9 @@ enum Suite {
         run.test("addresses outside guard pages aren't") { context in
             context.expect(GuardedStack(guardPageHolding: StackPool.guardPage(0) + pageSize) == nil, "a stack's lowest byte")
             context.expect(GuardedStack(guardPageHolding: StackPool.top(0) - 1) == nil, "a stack's highest byte")
-            context.expect(GuardedStack(guardPageHolding: thread_stacks_end_address()) == nil, "past the pool")
+            if case .thread = GuardedStack(guardPageHolding: thread_stacks_end_address()) {
+                context.expect(false, "past the pool")
+            }
             context.expect(GuardedStack(guardPageHolding: kernel_image_start()) == nil, "the kernel's code")
         }
 

@@ -23,7 +23,7 @@ func kmain(_ bootArgument: UInt) -> Never {
     }
     Console.write(", booted on hardware ID ")
     Console.write(decimal: Cores.hardwareID(of: 0))
-    Console.write("; only that one runs for now\n")
+    Console.write("\n")
 
     let start = kernel_image_start()
     let end = kernel_image_end()
@@ -84,6 +84,11 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write("Timer ticking at ")
     Console.write(decimal: Clock.ticksPerSecond)
     Console.write(" Hz\n")
+
+    Cores.startOthers()
+    Console.write("Cores ")
+    Console.write(decimal: UInt(Cores.runningCount))
+    Console.write(" running; threads run on core 0\n")
 
     // The shell runs in a thread of its own, and the boot thread waits for
     // it, which is for good: it ends only by turning the machine off.

@@ -2,15 +2,17 @@
 /// PPI 11, GIC interrupt ID 27, when its count reaches its compare value.
 /// Each tick moves the compare value on by one interval, rather than
 /// counting from when the handler ran, so handling time doesn't add up.
+/// Each core has its own timer, and the count they compare is the same on
+/// every core.
 enum GenericTimer {
     /// The virtual timer's PPI, 11, plus 16, where PPIs start: the ID the
     /// Server Base System Architecture gives it, and QEMU's virt machine
     /// uses.
     static let interruptID: UInt32 = 27
 
-    /// Timer counts per tick, and the count of the next tick.
+    /// Timer counts per tick, which the first core works out and the rest
+    /// use.
     nonisolated(unsafe) private(set) static var interval: UInt64 = 0
-    nonisolated(unsafe) private static var deadline: UInt64 = 0
 
     /// CNTV_CTL_EL0.ENABLE, bit 0, with IMASK, bit 1, clear.
     private static let enabled: UInt64 = 1
@@ -25,19 +27,21 @@ enum GenericTimer {
             }
         }
         interval = frequency / UInt64(ticksPerSecond)
-        deadline = arch_timer_count() + interval
-        arch_timer_set_deadline(deadline)
+        startThisCore()
+    }
+
+    /// Starts this core's timer at `interval`, which `start` set.
+    static func startThisCore() {
+        arch_timer_set_deadline(arch_timer_count() + interval)
         arch_timer_set_control(enabled)
         GIC.enable(interruptID)
     }
 
-    /// Sets the next tick's deadline and counts this one. If ticks were
-    /// missed, the new deadline has already passed, so the timer fires
-    /// again at once until the count catches up.
+    /// Sets this core's next deadline, one interval after the last. If
+    /// ticks were missed, the new deadline has already passed, so the
+    /// timer fires again at once until the count catches up.
     static func handleTick() {
-        deadline += interval
-        arch_timer_set_deadline(deadline)
-        Clock.tick()
+        arch_timer_set_deadline(arch_timer_deadline() + interval)
     }
 }
 
@@ -49,6 +53,12 @@ extension Platform {
     static func startTimer(ticksPerSecond: UInt) {
         GenericTimer.start(ticksPerSecond: ticksPerSecond)
         waitForTick()
+    }
+
+    /// Starts this core's timer at the first core's rate, for a core after
+    /// the first. Its ticks count in `Cores.ticks(of:)`, not `Clock`.
+    static func startCoreTimer() {
+        GenericTimer.startThisCore()
     }
 
     /// Waits for the next tick, and panics if none comes within ten

@@ -89,6 +89,7 @@ extension Platform {
     private static let endOfInterrupt: UInt = 0x0B0          // EOI
     private static let spuriousInterrupt: UInt = 0x0F0       // SVR
     private static let interruptCommand: UInt = 0x300        // ICR, low half
+    private static let interruptCommandHigh: UInt = 0x310    // ICR, high half
     private static let localInterrupt0: UInt = 0x350         // LVT LINT0
 
     /// The vector COM1's interrupt arrives on, above the timer's, and
@@ -107,15 +108,82 @@ extension Platform {
     /// on, it raises none.
     static func startInterrupts() {
         maskLegacyPIC()
+        startLocalAPIC()
+        routeDeviceInterrupt(line: IOAPIC.com1Line, to: com1Vector)
+        arch_enable_interrupts()
+    }
+
+    /// Turns this core's local APIC on, for a core after the first. Each
+    /// core has its own, at the same address.
+    static func startCoreInterrupts() {
+        startLocalAPIC()
+    }
+
+    private static func startLocalAPIC() {
         // LVT mask, bit 16.
         mmio_write32(localAPIC + localInterrupt0, 1 << 16)
         // Accept interrupts of every priority.
         mmio_write32(localAPIC + taskPriority, 0)
         // SVR bit 8 turns the APIC on; bits 7:0 are the spurious vector.
         mmio_write32(localAPIC + spuriousInterrupt, (1 << 8) | UInt32(spuriousVector))
-        routeDeviceInterrupt(line: IOAPIC.com1Line, to: com1Vector)
-        arch_enable_interrupts()
     }
+
+    // ICR fields (section 11.6.1): the vector in bits 7:0, the delivery
+    // mode in bits 10:8, delivery status in bit 12, the level in bit 14,
+    // and the destination shorthand in bits 19:18. The high half's bits
+    // 31:24 are the destination's APIC ID.
+    private static let initDelivery: UInt32 = 0b101 << 8
+    private static let startupDelivery: UInt32 = 0b110 << 8
+    private static let nonMaskableDelivery: UInt32 = 0b100 << 8
+    private static let deliveryPending: UInt32 = 1 << 12
+    private static let assert: UInt32 = 1 << 14
+
+    /// Starts core `number` at `ap_trampoline` in Boot.S, with the INIT,
+    /// then two startup IPIs, that the SDM's MP initialization protocol
+    /// sends (section 9.4.4.1): 10 ms after INIT, then again 200 µs after
+    /// the first, for which a millisecond's sleep, at least a tick, stands
+    /// in. The calling thread sleeps meanwhile. Returns false for a core
+    /// whose APIC ID is past the 8 bits the ICR holds.
+    static func startCore(_ number: Int) -> Bool {
+        let id = Cores.hardwareID(of: number)
+        guard id <= 0xFF else {
+            return false
+        }
+        let trampoline = UnsafeMutableRawPointer(bitPattern: UInt(AP_TRAMPOLINE_ADDRESS))!
+        trampoline.copyMemory(from: UnsafeRawPointer(bitPattern: ap_trampoline_address())!, byteCount: ap_trampoline_size())
+
+        // The startup IPI's vector is the page the core starts in.
+        let startPage = UInt32(AP_TRAMPOLINE_ADDRESS >> 12)
+        sendInterruptCommand(initDelivery | assert, to: UInt32(id))
+        Clock.sleep(milliseconds: 10)
+        sendInterruptCommand(startupDelivery | assert | startPage, to: UInt32(id))
+        Clock.sleep(milliseconds: 1)
+        sendInterruptCommand(startupDelivery | assert | startPage, to: UInt32(id))
+        return true
+    }
+
+    /// Sends every other running core a non-maskable interrupt, which
+    /// halts it once `Cores.isStopping` is set, even one waiting with
+    /// interrupts disabled. Each is sent to its own APIC ID rather than
+    /// to all but this core, which would reach cores the kernel never
+    /// started too, and QEMU resets the machine when one of those takes it.
+    static func stopOtherCores() {
+        let current = Cores.current
+        for number in 0..<Cores.count where number != current && Cores.isRunning(number) {
+            sendInterruptCommand(nonMaskableDelivery | assert, to: UInt32(Cores.hardwareID(of: number)))
+        }
+    }
+
+    /// Writes the ICR, high half first, since writing the low half sends
+    /// it, then waits for the local APIC to accept it.
+    private static func sendInterruptCommand(_ command: UInt32, to destination: UInt32) {
+        mmio_write32(localAPIC + interruptCommandHigh, destination << 24)
+        mmio_write32(localAPIC + interruptCommand, command)
+        while mmio_read32(localAPIC + interruptCommand) & deliveryPending != 0 {
+            arch_spin_hint()
+        }
+    }
+
 
     /// Routes I/O APIC line `line` to `vector` on this core, or panics
     /// saying why it can't.
@@ -214,6 +282,12 @@ func handleInterrupt(vector: UInt) {
         return
     }
     if vector == APICTimer.vector {
+        let core = arch_core_number()
+        core_count_tick(core)
+        guard core == 0 else {
+            Platform.endInterrupt()
+            return
+        }
         Clock.tick()
         Platform.endInterrupt()
         // Last, after the EOI, since switching threads here may not come

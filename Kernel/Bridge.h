@@ -121,8 +121,51 @@ uint64_t registers_survive_switch(uint64_t pattern, void (*yield)(void));
 // the BadStack suite. From Boot.S; only test kernels link it.
 _Noreturn void fault_on_stack(uintptr_t stack_pointer);
 
-// The most cores the kernel runs on. Cores.capacity must match.
+// The most cores the kernel runs on. Cores.capacity, the core stacks in
+// each linker.ld, and CORE_CAPACITY in x86_64's Boot.S must match.
 #define CORE_CAPACITY 8
+
+// Each core's hardware ID, by number, which Cores.record writes and
+// x86_64's Boot.S searches for a starting core's number, and each core's
+// timer ticks, which only that core writes. From Runtime/Cores.c.
+extern uint64_t core_hardware_ids[CORE_CAPACITY];
+extern volatile uint64_t core_ticks[CORE_CAPACITY];
+
+static inline uint64_t *core_hardware_ids_address(void) {
+    return core_hardware_ids;
+}
+
+static inline void core_count_tick(uint64_t number) {
+    core_ticks[number] += 1;
+}
+
+static inline uint64_t core_tick_count(uint64_t number) {
+    return core_ticks[number];
+}
+
+// The stacks each core after the first starts on, from the linker script:
+// CORE_STACK_SLOT bytes per core from core 1, each a guard page, the
+// core's stack, another guard page, and CORE_EXCEPTION_STACK bytes of
+// exception stack. Boot.S leaves both guard pages unmapped.
+static inline uintptr_t core_stacks_start_address(void) {
+    extern char __core_stacks[];
+    return (uintptr_t)__core_stacks;
+}
+
+static inline uintptr_t core_stacks_end_address(void) {
+    extern char __core_stacks_end[];
+    return (uintptr_t)__core_stacks_end;
+}
+
+static inline uintptr_t core_stack_slot_size(void) {
+    extern char CORE_STACK_SLOT[];
+    return (uintptr_t)CORE_STACK_SLOT;
+}
+
+static inline uintptr_t core_exception_stack_size(void) {
+    extern char CORE_EXCEPTION_STACK[];
+    return (uintptr_t)CORE_EXCEPTION_STACK;
+}
 
 // Fills every general-purpose and SIMD register it may use with a pattern,
 // counts `iterations` down, and returns 1 if every register still holds
@@ -254,6 +297,12 @@ static inline void arch_timer_set_deadline(uint64_t count) {
     __asm__ volatile("msr cntv_cval_el0, %0\n\tisb" : : "r"(count) : "memory");
 }
 
+static inline uint64_t arch_timer_deadline(void) {
+    uint64_t value;
+    __asm__ volatile("mrs %0, cntv_cval_el0" : "=r"(value));
+    return value;
+}
+
 static inline void arch_timer_set_control(uint64_t value) {
     __asm__ volatile("msr cntv_ctl_el0, %0\n\tisb" : : "r"(value) : "memory");
 }
@@ -285,6 +334,17 @@ static inline void arch_spin_hint(void) {
     __asm__ volatile("yield" : : : "memory");
 }
 
+// Where each core after the first starts, from Boot.S, for PSCI CPU_ON.
+static inline uintptr_t secondary_entry_address(void) {
+    extern char secondary_entry[];
+    return (uintptr_t)secondary_entry;
+}
+
+// PSCI CPU_ON: starts the core whose MPIDR affinity is `target` at
+// `entry`, with `context` in x0. Returns 0, or a negative PSCI error.
+// From Boot.S.
+int64_t arch_psci_cpu_on(uint64_t target, uint64_t entry, uint64_t context);
+
 uint64_t arch_current_el(void);
 uint64_t arch_system_control(void);
 void arch_psci_system_off(void);
@@ -308,6 +368,22 @@ static inline uint64_t arch_core_number(void) {
 static inline void arch_set_core_number(uint64_t number) {
     uint64_t address = (uint64_t)(uintptr_t)&core_numbers[number];
     __asm__ volatile("wrmsr" : : "c"(0xC0000101), "a"((uint32_t)address), "d"((uint32_t)(address >> 32)) : "memory");
+}
+
+// The real-mode code each core after the first starts in, from Boot.S,
+// which the platform copies below 1 MiB, where a startup IPI can send a
+// core. It must be copied to AP_TRAMPOLINE_ADDRESS, which it's assembled
+// for.
+#define AP_TRAMPOLINE_ADDRESS 0x8000
+
+static inline uintptr_t ap_trampoline_address(void) {
+    extern char ap_trampoline[];
+    return (uintptr_t)ap_trampoline;
+}
+
+static inline size_t ap_trampoline_size(void) {
+    extern char ap_trampoline[], ap_trampoline_end[];
+    return (size_t)(ap_trampoline_end - ap_trampoline);
 }
 
 // This core's initial APIC ID, from CPUID leaf 1's EBX bits 31:24 (Intel

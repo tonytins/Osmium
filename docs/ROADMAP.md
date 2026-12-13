@@ -179,7 +179,7 @@ each band are settled when it begins.
 
 **0.4.1xx, more cores**
 
-- [ ] Starting the other cores: PSCI on aarch64, INIT and SIPI on x86_64.
+- [x] Starting the other cores: PSCI on aarch64, INIT and SIPI on x86_64.
 - [ ] Locks that work across cores, in place of critical sections that only
   turn interrupts off.
 - [ ] A scheduler on each core, with interrupts between cores to wake one.
@@ -281,6 +281,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | The other cores start: PSCI `CPU_ON` on aarch64, and INIT and two startup IPIs on x86_64, through a real-mode trampoline at `0x8000` that goes straight to 64-bit mode. Each core gets a stack and an exception stack over guard pages, and on x86_64 a TSS of its own, then starts its own timer and only counts its ticks; threads still run on the first core. A panic stops the other cores first, with an interrupt through the GIC on aarch64 and a non-maskable one on x86_64, and a core waiting for a spin lock halts once another has panicked. The `Cores` suite checks every core starts and ticks, and a new `StoppingCores` suite that stopped cores stop ticking. |
 | 2026-12-13 | minor | 0.4, Arcturus, is in development, and 0.4.1xx, more cores, begins with `GitVersion.txt` at `0.4.100`: locks and a record for each core, still on one core, then starting the other cores, then threads on every core, then suites and docs. By my decision, the cores will share one thread table, as in xv6, rather than have a queue each, as in Haiku. State threads and interrupts share is now guarded by a `SpinLock`, which a core holds with interrupts disabled and which panics, as Haiku's do, when it's taken with interrupts on, taken twice, released by a core that doesn't hold it, or held too long; new `SpinLockInterruptsOn`, `SpinLockTakenTwice`, `SpinLockNotHeld`, and `SpinLockHeldTooLong` suites check each, and a `SpinLock` suite the rest. The thread table's lock is held across a switch. Each core reads its number from `TPIDR_EL1` or the GS base, and the boot finds the cores in the device tree's `/cpus` or, through a new reader, ACPI's MADT, which new `Cores` and `ACPI` suites and the `DeviceTree` suite check. QEMU now boots with `-smp 4`; only the first core runs. |
 | 2026-12-13 | minor | 0.4, Arcturus, gets its plan, by my decision, and stays considered. Graphics and the keyboard remain its goal, and the bands before them make the kernel ready to carry them: more cores, kernel memory protection, processes, files, ELF programs, and drivers as modules, with Haiku as the main reference. Osmium is Unix-like, with the structure of Haiku's kernel. RISC-V, networking, ASLR, and SMAP move to Ideas, and the second core and apps as separate files come off it. |
 | 2026-12-13 | minor | 0.3, Rigil Kentaurus, is complete, not yet tagged, with every band ticked. 0.4, Arcturus, stays considered while its plan is discussed, and `GitVersion.txt` stays at `0.3.400` until it begins. |

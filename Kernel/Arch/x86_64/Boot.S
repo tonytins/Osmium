@@ -12,6 +12,14 @@
     .equ    TSS_IST1, 36
     .equ    TSS_IO_MAP_BASE, 102
     .equ    TSS_SIZE, 104
+// Each core has a TSS, TSS_STRIDE bytes apart, and a TSS descriptor at
+// selector 0x18 + 16 * its number. CORE_CAPACITY must match Bridge.h's.
+    .equ    TSS_STRIDE, 128
+    .equ    CORE_CAPACITY, 8
+// Where Platform.startCore copies ap_trampoline, which a startup IPI with
+// vector 0x08 starts a core at (Intel SDM Vol. 3A, section 9.4.4.1). It
+// must match Bridge.h's AP_TRAMPOLINE_ADDRESS.
+    .equ    AP_TRAMPOLINE, 0x8000
 
 // Xen ELF note type 18, XEN_ELFNOTE_PHYS32_ENTRY: the 32-bit entry address.
     .section .note.Xen, "a", @note
@@ -102,6 +110,22 @@ _start:
     add     $THREAD_STACK_SLOT, %eax
     jmp     2b
 3:
+    // And the two guard pages in each core's slot of the core stacks, at
+    // its start and under its exception stack (linker.ld).
+    mov     $__core_stacks, %eax
+2:  cmp     $__core_stacks_end, %eax
+    jae     3f
+    mov     %eax, %ecx
+    shr     $12, %ecx
+    movl    $0, kernel_page_tables(, %ecx, 8)
+    lea     -4096(%eax), %ecx
+    add     $CORE_STACK_SLOT, %ecx
+    sub     $CORE_EXCEPTION_STACK, %ecx
+    shr     $12, %ecx
+    movl    $0, kernel_page_tables(, %ecx, 8)
+    add     $CORE_STACK_SLOT, %eax
+    jmp     2b
+3:
 
     // CR4: PAE (bit 5) for long mode; OSFXSR (bit 9) and OSXMMEXCPT
     // (bit 10) for SSE, which Swift and clang use for copies.
@@ -168,37 +192,8 @@ long_mode:
     // address, kmain sees the alignment the SysV ABI requires.
     mov     $__stack_top, %rsp
 
-    // The CPU pushes an exception's frame before any handler runs, so a
-    // fault with a bad stack pointer would fault again while pushing, and
-    // end in a triple fault. Interrupt stack table entry 1 in the TSS gives
-    // every exception a known stack instead (Intel SDM Vol. 3A, section
-    // 6.14.5). The TSS is in .bss, already zero, and an I/O map base of
-    // 104, its size, means it has no I/O permission bitmap.
-    movq    $__exception_stack_top, tss + TSS_IST1
-    movw    $TSS_SIZE, tss + TSS_IO_MAP_BASE
-
-    // The TSS descriptor at selector 0x18 (Intel SDM Vol. 3A, section
-    // 8.2.3) splits the TSS's address across its 16 bytes, so build it
-    // here: limit bits 15:0 (the size minus 1), base bits 23:0, type 0x89
-    // (present, ring 0, available 64-bit TSS), base bits 31:24, then base
-    // bits 63:32 in the second 8 bytes.
-    mov     $tss, %rax
-    mov     %eax, %edx
-    and     $0xFFFFFF, %edx
-    shl     $16, %rdx
-    or      $(TSS_SIZE - 1), %rdx
-    mov     %rax, %rcx
-    shr     $24, %rcx
-    and     $0xFF, %ecx
-    shl     $56, %rcx
-    or      %rcx, %rdx
-    movabs  $(0x89 << 40), %rcx
-    or      %rcx, %rdx
-    mov     %rdx, gdt_tss
-    shr     $32, %rax
-    mov     %rax, gdt_tss + 8
-    mov     $0x18, %ax
-    ltr     %ax
+    xor     %edi, %edi
+    call    load_tss
 
     // Fill the IDT's first 32 entries, the CPU exceptions, with 64-bit
     // interrupt gates (Intel SDM Vol. 3A, section 6.14.1): offset bits
@@ -244,6 +239,105 @@ long_mode:
     mov     %ebp, %edi              // start_info's address, zero-extended
     call    kmain                   // never returns
     jmp     arch_halt
+
+// Where each core after the first arrives from ap_trampoline, in 64-bit
+// mode with the boot map, but the trampoline's segments. It finds its
+// number in Cores by looking its APIC ID up in core_hardware_ids, which
+// the first core filled in before starting it, sets up the GS base, its
+// stack, its TSS, and the IDT the first core built, and calls core_main.
+ap_long_mode:
+    mov     $0x10, %ax
+    mov     %ax, %ds
+    mov     %ax, %es
+    mov     %ax, %ss
+    xor     %eax, %eax
+    mov     %ax, %fs
+    mov     %ax, %gs
+
+    // The initial APIC ID, CPUID leaf 1's EBX bits 31:24, as in
+    // arch_core_hardware_id. A core that isn't in the table halts: no
+    // number means no stack to report it on.
+    mov     $1, %eax
+    cpuid
+    shr     $24, %ebx
+    xor     %r12d, %r12d
+1:  cmp     $CORE_CAPACITY, %r12d
+    jae     arch_halt
+    cmp     core_hardware_ids(, %r12, 8), %rbx
+    je      2f
+    inc     %r12d
+    jmp     1b
+
+    // The GS base, at its entry in core_numbers, as for the first core.
+2:  lea     core_numbers(, %r12, 8), %rax
+    mov     %rax, %rdx
+    shr     $32, %rdx
+    mov     $0xC0000101, %ecx
+    wrmsr
+
+    // The stack top: __core_stacks + n * CORE_STACK_SLOT, less the
+    // exception stack and its guard page (linker.ld). 16-byte aligned,
+    // as for kmain.
+    imul    $CORE_STACK_SLOT, %r12, %rsp
+    add     $__core_stacks, %rsp
+    sub     $CORE_EXCEPTION_STACK, %rsp
+    sub     $4096, %rsp
+
+    mov     %r12, %rdi
+    call    load_tss
+    lidt    idt_pointer
+
+    mov     %r12, %rdi
+    call    core_main               // never returns
+    jmp     arch_halt
+
+// load_tss: sets up core rdi's TSS and its descriptor in the GDT, and
+// loads it. Uses rax, rcx, rdx, rsi, and r8.
+//
+// The CPU pushes an exception's frame before any handler runs, so a fault
+// with a bad stack pointer would fault again while pushing, and end in a
+// triple fault. Interrupt stack table entry 1 in the TSS gives every
+// exception a known stack instead (Intel SDM Vol. 3A, section 6.14.5): the
+// first core's exception stack, or core n's in the core stacks. The TSS is
+// in .bss, already zero, and an I/O map base of 104, its size, means it
+// has no I/O permission bitmap.
+load_tss:
+    mov     %rdi, %rsi
+    shl     $7, %rsi                // TSS_STRIDE
+    add     $tss, %rsi
+    mov     $__exception_stack_top, %rax
+    test    %rdi, %rdi
+    jz      1f
+    imul    $CORE_STACK_SLOT, %rdi, %rax
+    add     $__core_stacks, %rax
+1:  mov     %rax, TSS_IST1(%rsi)
+    movw    $TSS_SIZE, TSS_IO_MAP_BASE(%rsi)
+
+    // The TSS descriptor (Intel SDM Vol. 3A, section 8.2.3) splits the
+    // TSS's address across its 16 bytes, so build it here: limit bits
+    // 15:0 (the size minus 1), base bits 23:0, type 0x89 (present, ring 0,
+    // available 64-bit TSS), base bits 31:24, then base bits 63:32 in the
+    // second 8 bytes.
+    mov     %esi, %edx
+    and     $0xFFFFFF, %edx
+    shl     $16, %rdx
+    or      $(TSS_SIZE - 1), %rdx
+    mov     %rsi, %rcx
+    shr     $24, %rcx
+    and     $0xFF, %ecx
+    shl     $56, %rcx
+    or      %rcx, %rdx
+    movabs  $(0x89 << 40), %rcx
+    or      %rcx, %rdx
+    mov     %rdi, %r8
+    shl     $4, %r8
+    mov     %rdx, gdt_tss(%r8)
+    mov     %rsi, %rdx
+    shr     $32, %rdx
+    mov     %rdx, gdt_tss + 8(%r8)
+    lea     0x18(%r8), %eax
+    ltr     %ax
+    ret
 
     .text
 
@@ -301,12 +395,17 @@ exception_stubs:
 // Exceptions.swift, from the top of the exception stack so it starts
 // 16-byte aligned. An exception during that call starts over from the top
 // too, which is safe because nothing returns, so no registers are saved.
+//
+// This core's exception stack is its TSS's IST1, found from its number at
+// %gs:0, which the GS base points at.
 exception_common:
     mov     (%rsp), %rdi
     mov     8(%rsp), %rsi
     mov     16(%rsp), %rdx
     mov     %cr2, %rcx
-    mov     $__exception_stack_top, %rsp
+    mov     %gs:0, %rax
+    shl     $7, %rax                // TSS_STRIDE
+    mov     tss + TSS_IST1(%rax), %rsp
     call    arch_exception          // never returns
     jmp     arch_halt
 
@@ -649,14 +748,60 @@ registers_survive_switch:
     pop     %rbx
     ret
 
+// The real-mode code a core after the first starts in, which
+// Platform.startCore copies to AP_TRAMPOLINE, so every address in it is
+// written as its offset from ap_trampoline plus AP_TRAMPOLINE. The startup
+// IPI starts the core here in real mode, with CS at AP_TRAMPOLINE / 16 and
+// IP at 0. It goes straight to 64-bit mode, as _start does from protected
+// mode: the same CR4, the boot map, EFER.LME, then protection and paging
+// in one write to CR0, and a far jump into the kernel's 64-bit code
+// segment, which leaves compatibility mode for 64-bit mode.
+    .section .rodata.ap_trampoline, "a"
+    .code16
+    .global ap_trampoline, ap_trampoline_end
+ap_trampoline:
+    cli
+    cld
+    xor     %ax, %ax
+    mov     %ax, %ds
+    lgdtl   (ap_gdt_pointer - ap_trampoline + AP_TRAMPOLINE)
+
+    mov     %cr4, %eax
+    or      $((1 << 5) | (1 << 9) | (1 << 10)), %eax
+    mov     %eax, %cr4
+
+    mov     $pml4, %eax
+    mov     %eax, %cr3
+
+    mov     $0xC0000080, %ecx
+    rdmsr
+    or      $(1 << 8), %eax
+    wrmsr
+
+    // CR0: PE (bit 0) and PG (bit 31), with MP set and EM clear as in
+    // _start.
+    mov     %cr0, %eax
+    and     $~(1 << 2), %eax
+    or      $((1 << 31) | (1 << 1) | (1 << 0)), %eax
+    mov     %eax, %cr0
+
+    ljmpl   $0x08, $ap_long_mode
+
+    .balign 4
+ap_gdt_pointer:
+    .word   gdt_end - gdt - 1
+    .long   gdt
+ap_trampoline_end:
+    .code64
+
     .section .rodata
 no_long_mode_message:
     .asciz  "KERNEL PANIC: This CPU doesn't support 64-bit long mode.\r\n"
 
 // Code segment 0x08 is 64-bit (L, bit 53) and data segment 0x10 is
-// writable data. Long mode ignores their base and limit. The TSS
-// descriptor at 0x18 takes two entries, which _start fills in; ltr marks
-// it busy, so the GDT is in .data.
+// writable data. Long mode ignores their base and limit. Each core's TSS
+// descriptor, from 0x18, takes two entries, which load_tss fills in; ltr
+// marks it busy, so the GDT is in .data.
     .section .data
     .balign 8
 gdt:
@@ -664,7 +809,7 @@ gdt:
     .quad   0x00AF9A000000FFFF
     .quad   0x00CF92000000FFFF
 gdt_tss:
-    .quad   0, 0
+    .fill   2 * CORE_CAPACITY, 8, 0
 gdt_end:
 
     .section .rodata
@@ -704,4 +849,4 @@ idt:
     .skip   256 * 16
     .balign 16
 tss:
-    .skip   TSS_SIZE
+    .skip   TSS_STRIDE * CORE_CAPACITY

@@ -33,7 +33,7 @@ PASS Blocking: 7 of 7 tests passed
 PASS BootMemory: 9 of 9 tests passed
 PASS BoundedQueue: 8 of 8 tests passed
 PASS ConsoleInput: 4 of 4 tests passed
-PASS Cores: 6 of 6 tests passed
+PASS Cores: 9 of 9 tests passed
 PASS DeviceTree: 37 of 37 tests passed
 PASS Ending: 9 of 9 tests passed
 PASS Faults: panicked as expected (Data abort)
@@ -64,6 +64,7 @@ PASS SpinLockTakenTwice: panicked as expected (A core took a spin lock it alread
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)
+PASS StoppingCores: 1 of 1 tests passed
 PASS SwiftTypes: 4 of 4 tests passed
 PASS ThreadStackGuard: panicked as expected (Stack overflow.)
 PASS ThreadStackOverflow: panicked as expected (Stack overflow.)
@@ -146,9 +147,10 @@ The harness, in `Kernel/Testing/Testing.swift`:
 A test kernel starts the platform just after `SUITE START`, so a panic
 while reading what the boot loader passed, such as a bad device tree, fails
 the suite as an unexpected panic. It sets up `pageAllocator` from the
-usable memory too, after mapping all RAM, then turns interrupts on and
-starts the timer, as the real kernel does, so every suite runs with ticks
-arriving. A suite that needs memory of its own to change, such as
+usable memory too, after mapping all RAM, then turns interrupts on,
+starts the timer, and starts the other cores, as the real kernel does, so
+every suite runs with ticks arriving and every core running, and every
+panic suite stops the other cores first. A suite that needs memory of its own to change, such as
 `PageAllocator`, borrows pages from it and gives them back.
 
 Since the timer preempts threads, a test that starts threads must treat

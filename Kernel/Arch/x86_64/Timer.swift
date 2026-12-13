@@ -15,6 +15,10 @@ enum APICTimer {
     static let masked: UInt32 = 1 << 16
     private static let periodic: UInt32 = 1 << 17
 
+    /// Timer counts per tick, which the first core measures and the rest
+    /// use.
+    nonisolated(unsafe) private static var countsPerTick: UInt32 = 0
+
     /// The PIT counts for 50 ms while the APIC timer is measured: about
     /// as long as its 16-bit counter allows, for the most precise result.
     private static let measurementsPerSecond: UInt = 20
@@ -43,8 +47,16 @@ enum APICTimer {
             }
         }
 
+        self.countsPerTick = UInt32(countsPerTick)
+        startThisCore()
+    }
+
+    /// Starts this core's timer at `countsPerTick`, which `start` measured.
+    static func startThisCore() {
+        let apic = Platform.localAPIC
+        mmio_write32(apic + divideConfiguration, 0b0011)
         mmio_write32(apic + timerVector, periodic | UInt32(vector))
-        mmio_write32(apic + initialCount, UInt32(countsPerTick))
+        mmio_write32(apic + initialCount, countsPerTick)
     }
 }
 
@@ -82,6 +94,12 @@ extension Platform {
     static func startTimer(ticksPerSecond: UInt) {
         APICTimer.start(ticksPerSecond: ticksPerSecond)
         waitForTick()
+    }
+
+    /// Starts this core's timer at the first core's rate, for a core after
+    /// the first. Its ticks count in `Cores.ticks(of:)`, not `Clock`.
+    static func startCoreTimer() {
+        APICTimer.startThisCore()
     }
 
     /// Waits for the next tick, and panics if none comes within the 50 ms

@@ -42,6 +42,45 @@
     .equ    BOOT_RAM_ATTRIBUTES, (1 << 2) | INNER_SHAREABLE | ACCESS_FLAG | UNPRIVILEGED_NO_EXECUTE
     .equ    RAM_START, 0x40000000
 
+// Turns the MMU and caches on with the boot map, which primary_entry
+// built, for the first core and each one after. Uses x0 to x2.
+    .macro  turn_on_mmu
+    ldr     x0, =MAIR_VALUE
+    msr     mair_el1, x0
+
+    // TCR_EL1.IPS, bits 34:32, from ID_AA64MMFR0_EL1.PARange, bits 3:0,
+    // capped at 0b101 (48 bits): 52 bits needs a TCR_EL1.DS this map
+    // doesn't use.
+    ldr     x0, =TCR_VALUE
+    mrs     x1, id_aa64mmfr0_el1
+    and     x1, x1, #0xf
+    mov     x2, #5
+    cmp     x1, x2
+    csel    x1, x1, x2, ls
+    bfi     x0, x1, #32, #3
+    msr     tcr_el1, x0
+
+    ldr     x0, =boot_page_table
+    msr     ttbr0_el1, x0
+    isb
+    tlbi    vmalle1
+    dsb     nsh
+    isb
+
+    // SCTLR_EL1 (Arm ARM D19.2.118): M (bit 0) turns the MMU on, C (bit 2)
+    // the data cache, and I (bit 12) the instruction cache. Clear A (bit 1)
+    // so unaligned accesses to normal memory don't fault.
+    mrs     x0, sctlr_el1
+    ldr     x1, =((1 << 0) | (1 << 2) | (1 << 12))
+    orr     x0, x0, x1
+    bic     x0, x0, #(1 << 1)
+    msr     sctlr_el1, x0
+    isb
+    ic      iallu
+    dsb     nsh
+    isb
+    .endm
+
     .section .text.boot, "ax"
     .global _start
 _start:
@@ -166,6 +205,25 @@ primary_entry:
     add     x1, x1, x4
     b       6b
 7:
+    // And the two guard pages in each core's slot of the core stacks,
+    // at its start and under its exception stack (linker.ld).
+    ldr     x1, =__core_stacks
+    ldr     x3, =__core_stacks_end
+    ldr     x4, =CORE_STACK_SLOT
+    ldr     x6, =(CORE_EXCEPTION_STACK + 4096)
+8:  cmp     x1, x3
+    b.hs    9f
+    sub     x5, x1, x2
+    lsr     x5, x5, #12
+    str     xzr, [x0, x5, lsl #3]
+    add     x5, x1, x4
+    sub     x5, x5, x6
+    sub     x5, x5, x2
+    lsr     x5, x5, #12
+    str     xzr, [x0, x5, lsl #3]
+    add     x1, x1, x4
+    b       8b
+9:
 
     // .bss and the stacks were written with the caches off. Invalidate any
     // stale lines a boot loader left for them, so turning the caches on
@@ -186,40 +244,7 @@ primary_entry:
     b.lo    3b
     dsb     sy
 
-    ldr     x0, =MAIR_VALUE
-    msr     mair_el1, x0
-
-    // TCR_EL1.IPS, bits 34:32, from ID_AA64MMFR0_EL1.PARange, bits 3:0,
-    // capped at 0b101 (48 bits): 52 bits needs a TCR_EL1.DS this map
-    // doesn't use.
-    ldr     x0, =TCR_VALUE
-    mrs     x1, id_aa64mmfr0_el1
-    and     x1, x1, #0xf
-    mov     x2, #5
-    cmp     x1, x2
-    csel    x1, x1, x2, ls
-    bfi     x0, x1, #32, #3
-    msr     tcr_el1, x0
-
-    ldr     x0, =boot_page_table
-    msr     ttbr0_el1, x0
-    isb
-    tlbi    vmalle1
-    dsb     nsh
-    isb
-
-    // SCTLR_EL1 (Arm ARM D19.2.118): M (bit 0) turns the MMU on, C (bit 2)
-    // the data cache, and I (bit 12) the instruction cache. Clear A (bit 1)
-    // so unaligned accesses to normal memory don't fault.
-    mrs     x0, sctlr_el1
-    ldr     x1, =((1 << 0) | (1 << 2) | (1 << 12))
-    orr     x0, x0, x1
-    bic     x0, x0, #(1 << 1)
-    msr     sctlr_el1, x0
-    isb
-    ic      iallu
-    dsb     nsh
-    isb
+    turn_on_mmu
 
     mov     x0, x19
     bl      kmain                   // never returns
@@ -248,6 +273,40 @@ park:
     wfe
     b       park
 
+// Where each core after the first starts, from PSCI CPU_ON (PSCI spec
+// section 6.4), at EL1 with the MMU and caches off and its number in Cores,
+// the call's context ID, in x0. Nothing in memory is read before the MMU is
+// on, when it's coherent with what the first core wrote: the stack comes
+// from linker symbols, and the page tables are the first core's.
+    .global secondary_entry
+secondary_entry:
+    mov     x19, x0
+
+    mov     x0, #(3 << 20)          // CPACR_EL1.FPEN, as primary_entry
+    msr     cpacr_el1, x0
+    isb
+
+    msr     tpidr_el1, x19
+
+    // The stack top: __core_stacks + n * CORE_STACK_SLOT, less the
+    // exception stack and its guard page (linker.ld).
+    ldr     x0, =__core_stacks
+    ldr     x1, =CORE_STACK_SLOT
+    madd    x0, x19, x1, x0
+    ldr     x1, =(CORE_EXCEPTION_STACK + 4096)
+    sub     x0, x0, x1
+    mov     sp, x0
+
+    ldr     x0, =exception_vectors
+    msr     vbar_el1, x0
+    isb
+
+    turn_on_mmu
+
+    mov     x0, x19
+    bl      core_main               // never returns
+    b       arch_halt
+
     .text
 
 // The exception vector table: 16 entries of 128 bytes, 2 KiB aligned (Arm
@@ -272,8 +331,15 @@ exception_common:
     mrs     x1, esr_el1
     mrs     x2, elr_el1
     mrs     x3, far_el1
+    // This core's exception stack: the first core's own, or
+    // __core_stacks + n * CORE_STACK_SLOT for core n (linker.ld).
+    mrs     x5, tpidr_el1
     ldr     x4, =__exception_stack_top
-    mov     sp, x4
+    cbz     x5, 1f
+    ldr     x4, =__core_stacks
+    ldr     x6, =CORE_STACK_SLOT
+    madd    x4, x5, x6, x4
+1:  mov     sp, x4
     bl      arch_exception          // never returns
     b       arch_halt
 
@@ -389,6 +455,20 @@ arch_current_el:
     .global arch_psci_system_off
 arch_psci_system_off:
     ldr     w0, =0x84000008
+    hvc     #0
+    ret
+
+// int64_t arch_psci_cpu_on(uint64_t target, uint64_t entry, uint64_t
+// context): PSCI CPU_ON (function 0xC4000003, PSCI spec section 5.6),
+// through HVC as for SYSTEM_OFF. Starts the core whose MPIDR affinity is
+// target at entry, with context in x0. Returns 0, or a negative PSCI
+// error, such as -4 (ALREADY_ON).
+    .global arch_psci_cpu_on
+arch_psci_cpu_on:
+    mov     x3, x2
+    mov     x2, x1
+    mov     x1, x0
+    ldr     w0, =0xC4000003
     hvc     #0
     ret
 

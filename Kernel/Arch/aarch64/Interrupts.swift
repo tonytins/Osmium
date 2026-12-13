@@ -31,6 +31,10 @@ enum GIC {
     private static let defaultPriority: UInt32 = 0xA0
     private static let openMask: UInt32 = 0xF0
 
+    /// The software-generated interrupt that tells a core to stop, which
+    /// `Platform.stopOtherCores()` sends.
+    static let stopInterruptID: UInt32 = 2
+
     /// Disables and clears every interrupt, gives each the same priority,
     /// and turns the distributor and this core's CPU interface on.
     static func start() {
@@ -48,8 +52,32 @@ enum GIC {
             mmio_write32(distributor + priority + register * 4, priorities)
         }
         mmio_write32(distributor + distributorControl, 1)
+        startCPUInterface()
+    }
+
+    /// Gives this core's software-generated and private peripheral
+    /// interrupts, IDs 0 to 31, the same priority, enables the stop
+    /// interrupt, and turns this core's CPU interface on. The distributor
+    /// keeps their registers for each core (section 4.3), so each core sets
+    /// its own: `start()` for the first, and `Platform.startCoreInterrupts()`
+    /// for the rest.
+    static func startCPUInterface() {
+        let priorities = defaultPriority * 0x0101_0101
+        for register: UInt in 0..<8 {
+            mmio_write32(distributor + priority + register * 4, priorities)
+        }
+        enable(stopInterruptID)
         mmio_write32(cpuInterface + priorityMask, openMask)
         mmio_write32(cpuInterface + cpuControl, 1)
+    }
+
+    /// This core's bit in GICD_ITARGETSRn. GICD_ITARGETSR0 to 7, for IDs
+    /// 0 to 31, read as this core's own bit in every byte (section
+    /// 4.3.12); a GIC that serves one core reads them as zero, and its
+    /// core's bit is bit 0.
+    static var ownTarget: UInt32 {
+        let target = mmio_read32(distributor + targets) & 0xFF
+        return target == 0 ? 1 : target
     }
 
     /// Acknowledges the highest-priority pending interrupt and returns
@@ -80,13 +108,13 @@ enum GIC {
         let current = mmio_read32(configurationRegister)
         mmio_write32(configurationRegister, interrupt.isEdgeTriggered ? current | edgeBit : current & ~edgeBit)
         // GICD_ITARGETSRn: one byte per interrupt, four to a register, each
-        // bit a CPU interface; bit 0 is this core's (section 4.3.12). A GIC
-        // that serves one core makes these read as zero and ignores
-        // writes, sending everything to that core, as QEMU's does.
+        // bit a CPU interface (section 4.3.12). A GIC that serves one core
+        // makes these read as zero and ignores writes, sending everything
+        // to that core.
         let targetRegister = distributor + targets + UInt(id / 4) * 4
         let shift = (id % 4) * 8
         let targetBits = mmio_read32(targetRegister) & ~(0xFF << shift)
-        mmio_write32(targetRegister, targetBits | (1 << shift))
+        mmio_write32(targetRegister, targetBits | (ownTarget << shift))
         enable(id)
         return true
     }
@@ -117,6 +145,12 @@ enum GIC {
     /// handled, so it can send that one again.
     static func endInterrupt(_ acknowledged: UInt32) {
         mmio_write32(cpuInterface + endOfInterrupt, acknowledged)
+    }
+
+    /// Sends software-generated interrupt `id`, 0 to 15, to every core but
+    /// this one (GICD_SGIR.TargetListFilter, bits 25:24, of 0b01).
+    static func sendToOthers(_ id: UInt32) {
+        mmio_write32(distributor + softwareInterrupt, (0b01 << 24) | id)
     }
 
     #if KERNEL_TESTS
@@ -151,6 +185,25 @@ extension Platform {
                 Console.write(" IDs\n")
             }
         }
+    }
+
+    /// Sets up this core's side of the GIC, for a core after the first,
+    /// which `start()` set the distributor up for.
+    static func startCoreInterrupts() {
+        GIC.startCPUInterface()
+    }
+
+    /// Starts core `number` at `secondary_entry` in Boot.S, with PSCI
+    /// CPU_ON. Returns false if the firmware refused.
+    static func startCore(_ number: Int) -> Bool {
+        arch_psci_cpu_on(UInt64(Cores.hardwareID(of: number)), UInt64(secondary_entry_address()), UInt64(number)) == 0
+    }
+
+    /// Sends every other core the stop interrupt, which halts it. A core
+    /// with IRQs masked doesn't take it until it unmasks them; one waiting
+    /// for a spin lock halts by itself instead.
+    static func stopOtherCores() {
+        GIC.sendToOthers(GIC.stopInterruptID)
     }
 
     /// Waits until an interrupt arrives, with `wfi`.
@@ -196,12 +249,22 @@ func handleInterrupt() {
     }
     if id == GenericTimer.interruptID {
         GenericTimer.handleTick()
+        let core = arch_core_number()
+        core_count_tick(core)
+        guard core == 0 else {
+            GIC.endInterrupt(acknowledged)
+            return
+        }
+        Clock.tick()
         GIC.endInterrupt(acknowledged)
         // Last, after the EOI, since switching threads here may not come
         // back until the thread runs again, and until then the GIC would
         // hold back every interrupt of this one's priority or lower.
         Threads.preemptIfDue()
         return
+    }
+    if id == GIC.stopInterruptID, Cores.isStopping {
+        Platform.halt()
     }
     if id == Platform.consoleInterrupt.id {
         Platform.receiveSerialInput()

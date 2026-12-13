@@ -64,6 +64,21 @@ SECTIONS
         __thread_stacks_end = .;
     }
 
+    /* Each core but the first starts on its own stacks: CORE_STACK_SLOT
+       bytes per core from core 1, each a guard page, the core's stack,
+       another guard page, and its exception stack. Boot.S leaves both
+       guard pages unmapped. Core n's stack top is __core_stacks +
+       n * CORE_STACK_SLOT - CORE_EXCEPTION_STACK - 4K, and its exception
+       stack's is __core_stacks + n * CORE_STACK_SLOT. CORE_CAPACITY in
+       Bridge.h must be 8. */
+    CORE_EXCEPTION_STACK = 16K;
+    CORE_STACK_SLOT = 4K + 16K + 4K + CORE_EXCEPTION_STACK;
+    .core_stacks (NOLOAD) : ALIGN(4096) {
+        __core_stacks = .;
+        . += 7 * CORE_STACK_SLOT;
+        __core_stacks_end = .;
+    }
+
     __kernel_end = .;
 
     /* Boot.S maps the first 4 MiB in 4 KiB pages, to leave the guard

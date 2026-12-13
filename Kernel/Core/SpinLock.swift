@@ -53,6 +53,11 @@ struct SpinLock: ~Copyable {
         }
         var spins: UInt = 0
         while !holder.compareExchange(expected: 0, desired: mine, successOrdering: .acquiring, failureOrdering: .relaxed).exchanged {
+            // The panicking core may hold the lock, and has told this one
+            // to stop, which it can't hear with interrupts disabled.
+            if isAnotherCorePanicking {
+                Platform.halt()
+            }
             spins += 1
             guard spins < Self.spinLimit else {
                 panic("A spin lock was held too long.") {

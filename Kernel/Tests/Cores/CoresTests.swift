@@ -16,6 +16,33 @@ enum Suite {
                 context.expect(Cores.hardwareID(of: number) != Cores.hardwareID(of: 0), "the others are different cores")
             }
         }
+        run.test("every core starts") { context in
+            context.expect(Cores.runningCount == 4, "four running")
+            for number in 0..<Cores.count {
+                context.expect(Cores.isRunning(number), "each one")
+            }
+        }
+        run.test("each core counts its own ticks") { context in
+            var before = InlineArray<8, UInt>(repeating: 0)
+            for number in 0..<Cores.count {
+                before[number] = Cores.ticks(of: number)
+            }
+            Clock.sleep(milliseconds: 100)
+            for number in 0..<Cores.count {
+                context.expect(Cores.ticks(of: number) > before[number], "it moved on")
+            }
+        }
+        run.test("core stacks' guard pages are named by their core") { context in
+            let start = core_stacks_start_address()
+            let slot = core_stack_slot_size()
+            context.expect(GuardedStack(guardPageHolding: start) == .core(1), "core 1's stack")
+            let exceptionGuard = start + slot - core_exception_stack_size() - pageSize
+            context.expect(GuardedStack(guardPageHolding: exceptionGuard + 8) == .coreException(1), "core 1's exception stack")
+            context.expect(GuardedStack(guardPageHolding: start + 6 * slot) == .core(7), "the last core's stack")
+            context.expect(GuardedStack(guardPageHolding: start + pageSize) == nil, "a stack's lowest byte")
+            context.expect(GuardedStack(guardPageHolding: exceptionGuard + pageSize) == nil, "an exception stack's lowest byte")
+            context.expect(core_stacks_end_address() - start == 7 * slot, "a slot for every core but the first")
+        }
         run.test("a core reads back the number it's given") { context in
             let number = withInterruptsDisabled {
                 arch_set_core_number(3)
