@@ -410,10 +410,11 @@ whatever waits for it later. The `StoppedTimer` suite checks the panic.
 
 `Clock.uptime` is the milliseconds since the timer started, as of the
 last tick, so it moves in steps of 10 ms. `Clock.sleep(milliseconds:)`
-waits for interrupts (`wfi`, `hlt`) until enough ticks have passed. It
-can't tell how far into the current tick it starts, so it waits one tick
-more than the time needs, and lasts at least as long as asked and up to
-10 ms longer. The `Time` suite checks both, and the tick rate itself,
+blocks the running thread until enough ticks have passed, so other
+threads run meanwhile, or the core rests if none is ready. It can't tell
+how far into the current tick it starts, so it waits one tick more than
+the time needs, and lasts at least as long as asked and up to 10 ms
+longer, more if another thread doesn't yield once it wakes. The `Time` suite checks both, and the tick rate itself,
 against the generic timer's count or the PIT, which don't depend on
 interrupts.
 
@@ -430,10 +431,34 @@ guard page with a 32 KiB stack above it.
 `Threads.setUp()` also starts the idle thread, `idle`, in entry 1, which
 leaves 15 entries for other threads. It runs only when the running
 thread can't carry on and no other is ready, and rests the core with
-`wfi` or `hlt` until an interrupt. It runs a plain function rather than
-a closure, since storing a closure in the table allocates, so the
-kernel's own threads need nothing from the heap. Nothing blocks yet, so
-for now the idle thread never runs.
+`wfi` or `hlt` until an interrupt. It waits with interrupts still
+disabled, through `arch_idle_wait`, so an interrupt that wakes a thread
+just after the idle thread looked for one still ends the wait: `wfi`
+wakes for a masked interrupt that's pending, and `sti` lets one in only
+after the `hlt` that follows it. It runs a plain function rather than a
+closure, since storing a closure in the table allocates, so the
+kernel's own threads need nothing from the heap.
+
+A thread blocks by recording what it waits for in its own entry,
+`ThreadState.blocked(WaitReason)`, as Unix's sleep and wakeup do, rather
+than joining a queue, so waking means scanning the table's 17 entries
+and ending a blocked thread leaves nothing to tidy. It checks whether to
+block and blocks with interrupts off, so the wakeup can't land in
+between. There are two reasons for now:
+
+- `.time(tick)`, from `Clock.sleep`. Each tick, `Clock.tick()` calls
+  `Threads.tick(now:)` in the timer's interrupt, which wakes every thread
+  whose time has come.
+- `.ending(thread)`, from `Threads.join(_:)`. A thread that ends wakes
+  everything joining it, and so does detaching it, after which a joiner
+  throws `ThreadError.notJoinable`. When several threads join one, the
+  first to run gets how it ended, and the rest throw `noSuchThread`.
+
+The same interrupt counts each tick against the thread that was
+running, which `Threads.ticksRun(of:)` reports, a measure of the
+processor time each thread has had. The idle thread's count is the time
+the core rested. The `Blocking` suite checks sleeping, blocking joins,
+waking, and the counts.
 
 Which ready thread runs next, and for how long, is a policy, kept apart
 from the mechanism that switches threads, as in Haiku's scheduler modes.
@@ -510,10 +535,11 @@ pattern before yielding to one another.
   below it unnoticed. An overflow of the exception stack during a panic
   halts without a message, like any panic during a panic.
 - **No second core.** Only the first core runs.
-- **Threads only switch when they yield.** Nothing preempts a thread, so
-  one that never calls `Threads.yield()` keeps the core, and `join` waits
-  by yielding rather than sleeping until the thread ends. Two threads
-  joining each other wait forever. A thread that ends without being
+- **Threads only switch when they yield or block.** Nothing preempts a
+  thread, so one that never yields or blocks keeps the core, and a
+  sleeping thread whose time has come waits for it. Two threads joining
+  each other wait forever, as in Haiku, which refuses only a thread
+  joining itself. A thread that ends without being
   joined or detached keeps its entry, so 15 such threads fill the table.
   A thread that calls `Threads.exit(status:)` from inside other calls
   releases nothing those calls held.

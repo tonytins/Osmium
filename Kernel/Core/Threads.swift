@@ -114,7 +114,8 @@ struct ThreadName {
 /// most is running.
 ///
 /// Switching is cooperative for now: a thread runs until it calls
-/// `yield()`, `join(_:)`, or `exit(status:)`, or its closure returns. Which
+/// `yield()`, blocks in `join(_:)` or `Clock.sleep`, calls `exit(status:)`,
+/// or its closure returns. Which
 /// ready thread runs next is up to `Policy`. Entry 1 is the idle thread,
 /// which runs only when no other thread is ready, and rests the core.
 ///
@@ -142,6 +143,8 @@ enum Threads {
         var generation: UInt32 = 0
         var isDetached = false
         var name = ThreadName()
+        /// How many timer ticks arrived while it was running.
+        var ticks: UInt = 0
         /// How it ended, once `state` is `.finished`.
         var end = ThreadEnd.returned(status: 0)
     }
@@ -201,6 +204,13 @@ enum Threads {
         entry(of: thread).map { records[$0].name }
     }
 
+    /// How many timer ticks arrived while `thread` was running, a measure
+    /// of the processor time it has had, or nil if it's gone. The idle
+    /// thread's count is the time the core rested.
+    static func ticksRun(of thread: ThreadID) -> UInt? {
+        entry(of: thread).map { records[$0].ticks }
+    }
+
     /// The pool slot holding `thread`'s stack, or nil for the boot thread.
     static func stackSlot(of thread: ThreadID) -> Int? {
         thread.entry == boot.entry ? nil : thread.entry - 1
@@ -234,8 +244,32 @@ enum Threads {
         }
     }
 
+    /// Blocks the running thread until `Clock.ticks` reaches `end`. Returns
+    /// at once if it already has. `Clock.sleep` calls it.
+    static func sleep(untilTick end: UInt) {
+        withInterruptsDisabled {
+            // Checked with interrupts off, so the tick that ends the sleep
+            // can't land between the check and blocking.
+            if Clock.ticks < end {
+                block(.time(end))
+            }
+        }
+    }
+
+    /// Counts a tick against the running thread, and wakes every thread
+    /// whose sleep ends at or before `now`. `Clock.tick()` calls it in the
+    /// timer's interrupt.
+    static func tick(now: UInt) {
+        records[currentEntry].ticks &+= 1
+        for index in 0..<capacity {
+            if case .blocked(.time(let end)) = records[index].state, end <= now {
+                records[index].state = .ready
+            }
+        }
+    }
+
     /// Waits for `thread` to end, gives its entry back, and returns how it
-    /// ended. For now it waits by yielding until the thread has finished.
+    /// ended. The running thread blocks until then.
     static func join(_ thread: ThreadID) throws(ThreadError) -> ThreadEnd {
         try withInterruptsDisabled { () throws(ThreadError) -> ThreadEnd in
             guard let index = entry(of: thread) else {
@@ -248,7 +282,7 @@ enum Threads {
                 throw .notJoinable
             }
             while records[index].state != .finished {
-                switchToNextReady()
+                block(.ending(thread))
                 // Another thread may have joined it, or detached it, while
                 // this one waited.
                 guard entry(of: thread) != nil else {
@@ -279,6 +313,8 @@ enum Threads {
                 free(index)
             } else {
                 records[index].isDetached = true
+                // Anything joining it can't any more, and must be told.
+                wakeAll(.ending(thread))
             }
         }
     }
@@ -294,6 +330,7 @@ enum Threads {
                 Console.write("  the last thread that could run ended\n")
             }
         }
+        wakeAll(.ending(current))
         if records[currentEntry].isDetached {
             // The stack is still in use until the switch below, but with
             // interrupts off on one core, nothing can start a thread on it
@@ -345,6 +382,23 @@ enum Threads {
         }
     }
 
+    /// Blocks the running thread for `reason`, and runs another until
+    /// something wakes it. Interrupts must be disabled, and stay disabled
+    /// from checking whether to block to here, so the wakeup can't be
+    /// missed.
+    private static func block(_ reason: WaitReason) {
+        records[currentEntry].state = .blocked(reason)
+        switchToNextReady()
+    }
+
+    /// Makes every thread blocked for `reason` ready. Interrupts must be
+    /// disabled.
+    private static func wakeAll(_ reason: WaitReason) {
+        for index in 0..<capacity where records[index].state == .blocked(reason) {
+            records[index].state = .ready
+        }
+    }
+
     /// Gives entry `index` back. Its generation stays, so the next thread
     /// there gets a new one.
     private static func free(_ index: Int) {
@@ -385,13 +439,16 @@ enum Threads {
         return entry()
     }
 
-    /// What the idle thread runs: rest the core until an interrupt, then
-    /// let any thread it woke run. A thread that becomes ready between the
-    /// yield and the wait runs at the next interrupt, a tick at most later.
+    /// What the idle thread runs: let any ready thread run, and when none
+    /// is, rest the core until an interrupt. It waits with interrupts
+    /// still disabled, so an interrupt that wakes a thread after the check
+    /// still ends the wait, and the thread runs at once.
     private static func idleLoop() -> Never {
         while true {
-            yield()
-            Platform.waitForInterrupt()
+            withInterruptsDisabled {
+                switchToNextReady()
+                arch_idle_wait()
+            }
         }
     }
 }

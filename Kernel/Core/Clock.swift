@@ -16,9 +16,12 @@ enum Clock {
         tickCount.load(ordering: .relaxed)
     }
 
-    /// Counts one tick. Only the timer's interrupt handler calls it.
+    /// Counts one tick, and lets `Threads` count it against the running
+    /// thread and wake the threads whose sleep is over. Only the timer's
+    /// interrupt handler calls it.
     static func tick() {
         tickCount.wrappingAdd(1, ordering: .relaxed)
+        Threads.tick(now: ticks)
     }
 
     /// How long a tick lasts.
@@ -30,11 +33,13 @@ enum Clock {
         ticks * millisecondsPerTick
     }
 
-    /// Waits at least `milliseconds`, letting the core rest between ticks.
-    /// It can't know how far through the current tick it starts, so it
-    /// waits one more tick than the time needs, which makes it last up to
-    /// one tick longer than asked. A sleep longer than the tick count can
-    /// hold waits until the count runs out, which at 100 Hz is billions of
+    /// Blocks the running thread for at least `milliseconds`, so other
+    /// threads run meanwhile, or the core rests if none is ready. It can't
+    /// know how far through the current tick it starts, so it waits one
+    /// more tick than the time needs, which makes it last up to one tick
+    /// longer than asked, and longer still if, once it wakes, another
+    /// thread doesn't yield. A sleep longer than the tick count can hold
+    /// waits until the count runs out, which at 100 Hz is billions of
     /// years away.
     static func sleep(milliseconds: UInt) {
         guard milliseconds > 0 else {
@@ -43,13 +48,7 @@ enum Clock {
         let wholeTicks = milliseconds / millisecondsPerTick
         let ticksNeeded = wholeTicks + (milliseconds % millisecondsPerTick == 0 ? 1 : 2)
         let (target, overflow) = ticks.addingReportingOverflow(ticksNeeded)
-        let end = overflow ? UInt.max : target
-        // Each wait ends at the next interrupt, which is a tick unless
-        // something else interrupted. A tick that lands between the check
-        // and the wait only makes this wait for the one after.
-        while ticks < end {
-            Platform.waitForInterrupt()
-        }
+        Threads.sleep(untilTick: overflow ? UInt.max : target)
     }
 }
 

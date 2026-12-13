@@ -179,6 +179,14 @@ static inline void arch_enable_interrupts(void) {
     __asm__ volatile("msr daifclr, #2" : : : "memory");
 }
 
+// Waits for an interrupt with IRQs masked, for the idle thread. WFI still
+// wakes the core for an IRQ that's pending while masked (Arm ARM D1.6.2),
+// and it's taken once IRQs are unmasked, so one arriving after the idle
+// thread last looked for work isn't missed.
+static inline void arch_idle_wait(void) {
+    __asm__ volatile("wfi" : : : "memory");
+}
+
 // Masks IRQs and returns DAIF as it was, for arch_restore_interrupts.
 static inline uint64_t arch_disable_interrupts(void) {
     uint64_t daif;
@@ -238,6 +246,14 @@ _Noreturn void arch_halt(void);
 // Sets RFLAGS.IF, so interrupts are delivered.
 static inline void arch_enable_interrupts(void) {
     __asm__ volatile("sti" : : : "memory");
+}
+
+// Waits for an interrupt with interrupts disabled, for the idle thread:
+// sti enables them only after the next instruction (Intel SDM Vol. 2B,
+// STI), so none can arrive between it and hlt and be missed. The handler
+// runs as hlt wakes, then cli disables them again.
+static inline void arch_idle_wait(void) {
+    __asm__ volatile("sti\n\thlt\n\tcli" : : : "memory");
 }
 
 // Clears RFLAGS.IF and returns RFLAGS as it was, for

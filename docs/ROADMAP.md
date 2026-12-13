@@ -133,11 +133,11 @@ copied from it.
 **0.3.2xx, scheduling**
 
 - [ ] Preemption on the 100 Hz tick, round-robin.
-- [ ] An idle thread that rests the core when every other thread is
+- [x] An idle thread that rests the core when every other thread is
   blocked.
 - [ ] Critical sections that turn interrupts off, around the heap and
   the console.
-- [ ] `sleep` blocks the thread rather than resting the core.
+- [x] `sleep` blocks the thread rather than resting the core.
 - [ ] A bounded queue a thread can block on, which an interrupt can add
   to without allocating.
 - [ ] Ending another thread at once. What it allocated is leaked until
@@ -218,6 +218,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | Threads block. `Clock.sleep` blocks the running thread until its tick, which the timer's interrupt wakes, and `join` blocks until the thread ends, woken by its ending or by its being detached. The idle thread runs when every other thread is blocked, waiting with interrupts disabled so no wakeup is missed. Each tick is counted against the thread that was running, which `Threads.ticksRun(of:)` reports. A new `Blocking` suite checks them, and passed five runs in a row on both architectures. |
 | 2026-12-13 | minor | 0.3.2xx begins, with `GitVersion.txt` at `0.3.200`: the scaffolding for scheduling, then blocking, then preemption, then the bounded queue, then ending a thread. Which thread runs next, and for how long, is now a `SchedulingPolicy`, picked when the kernel is built as Haiku's scheduler modes are picked at run time, with `RoundRobin` built in. `withInterruptsDisabled` makes critical sections, a blocked thread will record what it waits for in its own entry, as Unix's sleep and wakeup do, and the idle thread starts at boot, in entry 1. The last thread that could run ending now panics with `No thread is left to run.`, in the `NoReadyThread` suite renamed `NoThreadLeft`, and a new `SchedulingPolicy` suite checks the policy and critical sections. |
 | 2026-12-13 | minor | By my decision, the idle thread moves from 0.3.1xx to 0.3.2xx, where blocking first makes it needed: while switching is cooperative the boot thread is always ready, and detached threads free their own entries. That completes 0.3.1xx, threads. |
 | 2026-12-13 | minor | Threads have names, exit statuses, `join`, and `detach`. `Threads.start(name:_:)` returns a `ThreadID` that carries its entry's generation, so a stale ID never names a newer thread, and throws `ThreadError.tableFull` rather than returning nil. A detached thread gives its entry back as it ends, so nothing has to collect finished threads, and every panic ends by naming the thread that was running. The `Threads` suite grows to 18 tests, and a new `ThreadStackOverflow` suite checks a thread running out of stack. The idle thread is still to come, so 0.3.1xx isn't complete. |
