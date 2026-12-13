@@ -139,7 +139,7 @@ extension Shell {
             writeThread(thread, capitalized: false)
             terminal.write(".\n")
         } catch .endingItself {
-            terminal.write("The shell can't end its own thread. To stop, use poweroff.\n")
+            terminal.write("The shell can't end its own thread.\n")
         } catch .notEndable {
             writeThread(thread, capitalized: true)
             terminal.write(" never ends.\n")
@@ -180,9 +180,9 @@ extension Shell {
     /// so the exception handler reports it: a data abort on aarch64, a
     /// page fault on x86_64. Nothing comes back.
     mutating func fault() {
-        terminal.write("Reading ")
+        terminal.write("Reading unmapped memory at ")
         terminal.write(hex: Platform.memoryLimit)
-        terminal.write(", which isn't mapped.\n")
+        terminal.write(".\n")
         let value = UnsafePointer<UInt64>(bitPattern: Platform.memoryLimit)!.pointee
         // Reached only if the read somehow succeeded; using the value
         // keeps the compiler from dropping the read.

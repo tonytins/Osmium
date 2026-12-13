@@ -109,7 +109,7 @@ enum Platform {
     /// 11.4.4).
     private static func mapLocalAPIC() -> UInt {
         guard cpuid_edx(1) & (1 << 9) != 0 else {
-            panic("This CPU has no local APIC, which Osmium needs for interrupts.")
+            panic("This CPU has no local APIC.")
         }
         let base = UInt(msr_read(0x1B) & 0x000F_FFFF_FFFF_F000)
         // The boot map maps its first 1 GiB as cached memory, which device

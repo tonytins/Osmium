@@ -4,7 +4,7 @@
 /// its registers, which a window (IOWIN, offset 0x10) reads and writes.
 enum IOAPIC {
     /// Where q35, like most PCs, puts the I/O APIC. Other machines say in
-    /// ACPI's MADT, which Osmium doesn't read yet.
+    /// ACPI's MADT, which the kernel reads only for its cores so far.
     static let base: UInt = 0xFEC0_0000
 
     private static let select: UInt = 0x00                   // IOREGSEL

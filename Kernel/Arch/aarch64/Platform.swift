@@ -34,7 +34,11 @@ enum Platform {
     /// device memory.
     static func start(bootArgument: UInt) -> BootMemory {
         guard arch_current_el() == 1 else {
-            panic("Osmium must start at EL1. Boot QEMU without virtualization=on or secure=on.")
+            panic("The kernel started above EL1. Boot QEMU without virtualization=on or secure=on.") {
+                Console.write("  at EL")
+                Console.write(decimal: UInt(arch_current_el()))
+                Console.write("\n")
+            }
         }
         let machine = describeMachine(
             deviceTreeAt: bootArgument,

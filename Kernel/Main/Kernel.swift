@@ -17,9 +17,9 @@ func kmain(_ bootArgument: UInt) -> Never {
     Console.write("Cores ")
     Console.write(decimal: UInt(Cores.count))
     if Cores.listed > Cores.count {
-        Console.write(" of the ")
+        Console.write(" of ")
         Console.write(decimal: UInt(Cores.listed))
-        Console.write(" listed, the most Osmium runs on")
+        Console.write(" listed")
     }
     Console.write(", booted on hardware ID ")
     Console.write(decimal: Cores.hardwareID(of: 0))

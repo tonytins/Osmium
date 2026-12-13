@@ -46,7 +46,7 @@ enum Suite {
         run.test("a command it doesn't know is named, not run") { context in
             shell.runOneLine()
             context.expect(
-                shell.terminal.outputIs("osmium> frobnicate now\nUnknown command: frobnicate. Type help for a list.\n"),
+                shell.terminal.outputIs("osmium> frobnicate now\nUnknown command: frobnicate.\n"),
                 "the unknown command's name",
             )
             shell.terminal.clear()

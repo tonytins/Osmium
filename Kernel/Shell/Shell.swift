@@ -47,7 +47,7 @@ struct Shell<T: Terminal> {
         guard let command = Self.commands.first(where: { matches(name, $0.name) }) else {
             terminal.write("Unknown command: ")
             terminal.write(bytes: name)
-            terminal.write(". Type help for a list.\n")
+            terminal.write(".\n")
             return
         }
         command.run(&self, Array(words.dropFirst()))

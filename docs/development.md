@@ -238,12 +238,12 @@ kernel, a panic stops QEMU instead.
 - **`KERNEL PANIC: Can't read the device tree.`** on aarch64: the next line
   says why. `The boot loader passed no device tree.` means QEMU was given
   `osmium.elf` rather than `osmium.bin`; QEMU only passes a device tree to
-  an Image. `It isn't inside the memory the kernel maps at boot.` means
+  an Image. `It's outside the boot map.` means
   the boot loader put the tree beyond the first 1 GiB of RAM, which is
   all the boot map in `Boot.S` covers. `The interrupt controller isn't a
   GICv2...` means QEMU was started with `gic-version=3`; Osmium drives
   only `virt`'s default GICv2.
-- **`KERNEL PANIC: Osmium was loaded at the wrong address.`** on aarch64:
+- **`KERNEL PANIC: The kernel was loaded at the wrong address.`** on aarch64:
   the loader didn't put the Image 512 KiB into RAM at `0x40080000`, where
   it was linked to run.
 - **`version.sh: ...`**: `GitVersion.txt` or `GitVersion.env` has something

@@ -223,14 +223,14 @@ enum ACPIError: Error, Equatable {
     var message: StaticString {
         switch self {
         case .noRSDP: "There's no RSDP, in start_info or the BIOS's memory."
-        case .outOfReach: "A table isn't in memory the kernel can map."
+        case .outOfReach: "A table can't be mapped."
         case .badSignature: "The RSDP, or the root table it points to, has the wrong signature."
         case .badChecksum: "A table's checksum is wrong."
         case .malformed: "A table's length, or a structure in the MADT, is malformed."
         case .noMADT: "The root table lists no MADT."
         case .noCores: "The MADT lists no enabled core."
         case .duplicateCore: "The MADT lists the same core twice."
-        case .bootCoreNotListed: "The MADT doesn't list the core the kernel booted on."
+        case .bootCoreNotListed: "The MADT doesn't list the boot core."
         }
     }
 }

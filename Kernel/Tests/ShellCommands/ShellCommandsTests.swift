@@ -115,7 +115,7 @@ enum Suite {
             }
             context.expect(thread.entry == 2, "entry 2")
             _ = try? Threads.join(thread)
-            let expected: StaticString = "\nThe shell can't end its own thread. To stop, use poweroff.\n"
+            let expected: StaticString = "\nThe shell can't end its own thread.\n"
             let found = expected.withUTF8Buffer { text in
                 threadOutput.count >= text.count
                     && (0...(threadOutput.count - text.count)).contains { threadOutput[$0..<($0 + text.count)].elementsEqual(text) }

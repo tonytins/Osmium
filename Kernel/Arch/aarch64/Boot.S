@@ -239,9 +239,9 @@ boot_panic:
     b       1b
 
 wrong_address_message:
-    .asciz  "KERNEL PANIC: Osmium was loaded at the wrong address. It must start 512 KiB into RAM, at 0x40080000.\r\n"
+    .asciz  "KERNEL PANIC: The kernel was loaded at the wrong address. Load it 512 KiB into RAM, at 0x40080000.\r\n"
 no_4k_granule_message:
-    .asciz  "KERNEL PANIC: This CPU doesn't support 4 KiB pages, which Osmium's page tables use.\r\n"
+    .asciz  "KERNEL PANIC: This CPU doesn't support 4 KiB pages.\r\n"
     .balign 4
 
 park:

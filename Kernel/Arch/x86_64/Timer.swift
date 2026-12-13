@@ -30,7 +30,7 @@ enum APICTimer {
         mmio_write32(apic + initialCount, UInt32.max)
         while !PIT.isDone {
             guard mmio_read32(apic + currentCount) != 0 else {
-                panic("The PIT didn't finish counting, so the local APIC timer can't be measured.")
+                panic("The PIT didn't finish counting.")
             }
         }
         let elapsed = UInt(UInt32.max - mmio_read32(apic + currentCount))

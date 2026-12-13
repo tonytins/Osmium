@@ -126,10 +126,10 @@ enum StartInfoError: Error, Equatable {
     var message: StaticString {
         switch self {
         case .missing: "The boot loader passed no start_info."
-        case .outOfReach: "It's outside the memory the kernel has mapped."
+        case .outOfReach: "It's outside the boot map."
         case .badMagic: "It doesn't start with the magic number 0x336ec578."
-        case .noMemoryMap: "It has no memory map, which needs version 1 or newer."
-        case .memoryMapOutOfReach: "Its memory map is outside the memory the kernel has mapped."
+        case .noMemoryMap: "It has no memory map."
+        case .memoryMapOutOfReach: "Its memory map is outside the boot map."
         case .rangeOverflows: "A range runs past the end of the address space."
         case .noRAM: "Its memory map has no usable RAM."
         case .tooManyMemoryRanges: "Its memory map has more than 16 RAM ranges."
