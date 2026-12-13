@@ -1,6 +1,6 @@
 # Osmium roadmap
 
-> **Last updated:** 2026-12-13 · **Latest release:** 0.2, Canopus, complete, not yet tagged · **In development:** 0.3, Rigil Kentaurus
+> **Last updated:** 2026-12-13 · **Latest release:** 0.3, Rigil Kentaurus, complete, not yet tagged · **In development:** none; 0.4, Arcturus, is being planned
 
 Where Osmium is going: the release in development, the ones after it, and
 ideas not yet given a release. How the kernel works today, and what it can't
@@ -38,7 +38,7 @@ stage to the next, and add a line to the revision history.
 |---|---|---|---|
 | 0.1 | Sirius | complete, not yet tagged | The foundations: booting on aarch64 and x86_64 under QEMU, panics, kernel test suites, CI, debugging, and docs |
 | 0.2 | Canopus | complete, not yet tagged | Memory and time: knowing the machine, versions, a heap, paging, interrupts, and timers |
-| 0.3 | Rigil Kentaurus | in development | Tasks and input |
+| 0.3 | Rigil Kentaurus | complete, not yet tagged | Tasks and input |
 | 0.4 | Arcturus | considered | Graphics and the keyboard |
 | 0.5 | Vega | considered | The desktop |
 
@@ -109,7 +109,7 @@ know how much memory it had. Linux's `Image` format gets one.
 
 ## 0.3, Rigil Kentaurus
 
-In development. Tasks and input: threads and a scheduler, input on the serial
+Complete, not yet tagged. Tasks and input: threads and a scheduler, input on the serial
 port, and a shell there to drive the kernel by hand. Threads are built for
 the desktop that comes later, with names, exit statuses, and ending one
 thread from another, so a task list and apps won't need a new interface.
@@ -219,6 +219,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | 0.3, Rigil Kentaurus, is complete, not yet tagged, with every band ticked. 0.4, Arcturus, stays considered while its plan is discussed, and `GitVersion.txt` stays at `0.3.400` until it begins. |
 | 2026-12-13 | minor | The shell's failure paths and powering off land, completing 0.3.4xx, the shell, and with it the last of 0.3's bands. `panic` panics, and `fault` reads `Platform.memoryLimit`, which is never mapped, for a data abort or a page fault. A new protocol line, `SUITE EXPECT POWER OFF`, which `context.expectPowerOff()` writes, lets a suite end by turning the machine off: it passes when QEMU exits with no panic and no `SUITE DONE`. New `ShellPanic`, `ShellFault`, and `ShellPowerOff` suites run each. |
 | 2026-12-13 | minor | The shell's everyday commands land: `uptime`, `mem`, `threads`, `kill`, and `sleep`. `threads` lists each thread's number, state, processor time, and name through a new `Threads.list()`, which copies the table with interrupts off and builds the list after, for the desktop's task list too. `kill` ends a thread by the number `threads` shows, and refuses the boot and idle threads and the shell's own. A new `ShellCommands` suite drives each, and the arguments they refuse. |
 | 2026-12-13 | minor | The shell edits its line. `LineEditor` takes `\r`, `\n`, or `\r\n` as one Enter, removes a whole UTF-8 character on backspace (DEL or BS), clears the line on ctrl-U, drops escape sequences such as the arrow keys' whole, and rings the bell for a character that doesn't fit. A new `LineEditor` suite types into it directly, and a new `ShellEditing` suite drives the shell with keystrokes through `osmium-test`. History and moving the cursor wait for the desktop's terminal. |
