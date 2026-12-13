@@ -121,7 +121,17 @@ Type help for a list of commands.
 osmium> help
   help      List the commands
   version   Show Osmium's version and the machine
+  uptime    Show how long since the boot
+  mem       Show the memory in use and free
+  threads   List the threads
+  kill      End a thread: kill <number>
+  sleep     Wait: sleep <milliseconds>
   poweroff  Turn the machine off
+osmium> threads
+     #  State               Time  Name
+     0  joining 2          10 ms  boot
+     1  ready               0 ms  idle
+     2  running             0 ms  shell
 osmium> poweroff
 Powering off.
 ```

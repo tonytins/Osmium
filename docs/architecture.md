@@ -525,6 +525,12 @@ byte waiting to `Console.received(_:)`:
 The `SerialInput` suite reads a line `osmium-test` sends, and checks what
 happens when more arrives than the queue holds.
 
+`Threads.list()` gives every thread in the table, with its ID, name,
+state, and ticks, as they were at one moment: it copies the table with
+interrupts off, then builds the list after, so the scheduler isn't held
+up while it allocates. The shell's `threads` command uses it, as a
+desktop's task list will.
+
 The same interrupt counts each tick against the thread that was
 running, which `Threads.ticksRun(of:)` reports, a measure of the
 processor time each thread has had. The idle thread's count is the time
@@ -634,8 +640,22 @@ arguments. A word it doesn't know is named back, with a pointer to
 
 Commands are a table, `Shell.commands` in `Commands.swift`, as in
 Haiku's kernel debugger: each is a name, a one-line summary that `help`
-lists, and a function. So far there are `help`, `version`, and
-`poweroff`.
+lists, and a function:
+
+| Command | Does |
+| --- | --- |
+| `help` | Lists the commands |
+| `version` | Shows the version, the architecture, and the machine |
+| `uptime` | Shows the time since the boot, as hours, minutes, seconds, and milliseconds, and the tick count |
+| `mem` | Shows the pages in use and free, the heap's allocations, and the input waiting and dropped |
+| `threads` | Lists each thread: its number, its state (`ready`, `running`, `sleeping`, `waiting`, `joining <number>`, or `finished`), its processor time, and its name |
+| `kill <number>` | Ends the thread with that number, with `Threads.end(_:)`. It refuses the boot and idle threads, and its own |
+| `sleep <milliseconds>` | Blocks the shell for that long, up to a day |
+| `poweroff` | Turns the machine off |
+
+A number is digits only, and one too large for a `UInt` is refused, not
+wrapped. A thread `kill` ends stays `finished` in the list, since nothing
+joins it.
 
 The shell is generic over a `Terminal`, a small protocol that reads a
 byte and writes one, so which terminal it runs on is picked when the
@@ -662,8 +682,8 @@ Erasing assumes each character takes one column, which wide characters,
 such as most CJK ones, don't. There's no history, and no moving the
 cursor within the line.
 
-The `LineEditor` suite types into an editor directly. The `Shell` and
-`ShellEditing` suites drive the shell with input from `osmium-test`,
+The `LineEditor` suite types into an editor directly. The `Shell`,
+`ShellEditing`, and `ShellCommands` suites drive the shell with input from `osmium-test`,
 through a `RecordingTerminal` that keeps what the shell writes for the
 suite to check.
 

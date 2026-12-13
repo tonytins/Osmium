@@ -46,6 +46,16 @@ enum ThreadEnd: Equatable {
     case ended
 }
 
+/// What `Threads.list()` gives for each thread.
+struct ThreadInfo {
+    let id: ThreadID
+    let name: ThreadName
+    let state: ThreadState
+    /// How many timer ticks arrived while it was running.
+    let ticks: UInt
+    let isDetached: Bool
+}
+
 /// Why a thread operation couldn't be done.
 enum ThreadError: Error, Equatable {
     /// Every entry in the table holds a thread.
@@ -106,6 +116,15 @@ struct ThreadName {
             }
             return true
         }
+    }
+
+    /// Calls `body` with the name's bytes.
+    func withBytes<Result>(_ body: (ArraySlice<UInt8>) -> Result) -> Result {
+        var copy: [UInt8] = []
+        for index in 0..<count {
+            copy.append(bytes[index])
+        }
+        return body(copy[...])
     }
 
     /// Writes the name to the console, without allocating.
@@ -237,6 +256,26 @@ enum Threads {
         withInterruptsDisabled {
             entry(of: thread).map { records[$0].ticks }
         }
+    }
+
+    /// Every thread in the table, in order of entry, as they were at one
+    /// moment. The table is copied with interrupts off, and the list built
+    /// from the copy after, so the scheduler isn't held up while it
+    /// allocates.
+    static func list() -> [ThreadInfo] {
+        let copy = withInterruptsDisabled { records }
+        var threads: [ThreadInfo] = []
+        for index in 0..<capacity where copy[index].state != .free {
+            let record = copy[index]
+            threads.append(ThreadInfo(
+                id: ThreadID(entry: index, generation: record.generation),
+                name: record.name,
+                state: record.state,
+                ticks: record.ticks,
+                isDetached: record.isDetached,
+            ))
+        }
+        return threads
     }
 
     /// The pool slot holding `thread`'s stack, or nil for the boot thread.

@@ -28,6 +28,39 @@ extension Terminal {
         formatDecimal(value) { write($0) }
     }
 
+    /// Writes `value` right-aligned in `width` columns.
+    mutating func write(decimal value: UInt, width: Int) {
+        var digits = 0
+        formatDecimal(value) { _ in digits += 1 }
+        for _ in digits..<max(width, digits) {
+            write(UInt8(ascii: " "))
+        }
+        write(decimal: value)
+    }
+
+    /// Writes `value` with at least `digits` digits, padded with zeros.
+    mutating func write(decimal value: UInt, zeroPaddedTo digits: Int) {
+        var count = 0
+        formatDecimal(value) { _ in count += 1 }
+        for _ in count..<max(digits, count) {
+            write(UInt8(ascii: "0"))
+        }
+        write(decimal: value)
+    }
+
+    /// Writes a size in bytes as MiB when it's a whole number of them,
+    /// and as KiB otherwise, rounded up.
+    mutating func write(size bytes: UInt) {
+        let mebibyte: UInt = 1024 * 1024
+        if bytes % mebibyte == 0 {
+            write(decimal: bytes / mebibyte)
+            write(" MiB")
+        } else {
+            write(decimal: bytes / 1024 + (bytes % 1024 == 0 ? 0 : 1))
+            write(" KiB")
+        }
+    }
+
     /// Writes `text`, then spaces up to `width` bytes.
     mutating func write(_ text: StaticString, paddedTo width: Int) {
         write(text)

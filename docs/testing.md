@@ -49,6 +49,7 @@ PASS Runtime: 5 of 5 tests passed
 PASS SchedulingPolicy: 7 of 7 tests passed
 PASS SerialInput: 3 of 3 tests passed
 PASS Shell: 5 of 5 tests passed
+PASS ShellCommands: 8 of 8 tests passed
 PASS ShellEditing: 3 of 3 tests passed
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed

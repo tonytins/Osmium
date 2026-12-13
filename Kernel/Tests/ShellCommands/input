@@ -1,0 +1,15 @@
+uptime
+mem
+threads
+sleep 50
+sleep
+sleep 86400001
+sleep 5x
+sleep 99999999999999999999999
+kill
+kill 99
+kill 0
+kill 1
+kill 2
+kill 2
+kill 2
