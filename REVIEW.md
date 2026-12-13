@@ -23,6 +23,8 @@ with checks for a kernel. The rules it checks against are in
   what went wrong?
 - **Panic path:** Can code that runs during a panic or an exception fault
   in turn? Is any address it reads checked first?
+- **Voice:** Does every new panic, boot line, and shell message say what
+  happened and stop, as AGENTS.md's Voice section asks?
 - **Hardware:** Does every register, bit, port, and address name where it
   comes from: a register, a spec section, or QEMU's machine? Is anything
   QEMU-specific called out as such?

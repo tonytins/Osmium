@@ -129,6 +129,22 @@ features.
 - **Test the failure paths.** A new kind of panic or fault gets a suite that
   triggers it and expects it.
 
+## Voice
+
+The words the kernel writes, in panics, at boot, and in the shell, trust
+the reader and what's in front of them. Say what happened, in as few words
+as it takes, and stop.
+
+- Don't give reasons. "The timer isn't ticking.", not "Threads need the
+  timer, and it isn't ticking."
+- Put the facts on a panic's detail lines, such as the address, the value
+  read, or the thread, and keep them out of its message.
+- Don't give a remedy, unless the answer isn't on the screen and nobody
+  could guess it; then keep it short. "The kernel started at EL2. Boot
+  QEMU without virtualization=on."
+- Don't have the kernel talk about itself. "This CPU has no local APIC.",
+  not "Osmium needs a local APIC."
+
 ## Keeping Docs Current
 
 Describe only what works today.
