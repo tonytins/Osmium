@@ -86,6 +86,8 @@ struct OsmiumTest: ParsableCommand {
 
         if let expected = report.expectedPanic, report.passed {
             lines.append("PASS \(suite): panicked as expected (\(expected))")
+        } else if report.expectsPowerOff, report.passed {
+            lines.append("PASS \(suite): powered off as expected")
         } else {
             let passedCount = report.tests.count(where: \.passed)
             let verdict = report.passed ? "PASS" : "FAIL"

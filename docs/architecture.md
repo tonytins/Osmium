@@ -651,6 +651,8 @@ lists, and a function:
 | `threads` | Lists each thread: its number, its state (`ready`, `running`, `sleeping`, `waiting`, `joining <number>`, or `finished`), its processor time, and its name |
 | `kill <number>` | Ends the thread with that number, with `Threads.end(_:)`. It refuses the boot and idle threads, and its own |
 | `sleep <milliseconds>` | Blocks the shell for that long, up to a day |
+| `panic` | Panics, with "Panic requested from the shell." |
+| `fault` | Reads `Platform.memoryLimit`, which is never mapped, so the exception handler panics with a data abort on aarch64 and a page fault on x86_64 |
 | `poweroff` | Turns the machine off |
 
 A number is digits only, and one too large for a `UInt` is refused, not
@@ -685,7 +687,9 @@ cursor within the line.
 The `LineEditor` suite types into an editor directly. The `Shell`,
 `ShellEditing`, and `ShellCommands` suites drive the shell with input from `osmium-test`,
 through a `RecordingTerminal` that keeps what the shell writes for the
-suite to check.
+suite to check. `ShellPanic`, `ShellFault`, and `ShellPowerOff` each run
+the command that ends the suite: the first two expect their panic, and
+the last expects QEMU to exit with `SUITE EXPECT POWER OFF`.
 
 ## Current limits
 

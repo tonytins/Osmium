@@ -9,6 +9,8 @@ extension Shell {
             ShellCommand(name: "threads", summary: "List the threads", run: { shell, _ in shell.threads() }),
             ShellCommand(name: "kill", summary: "End a thread: kill <number>", run: { shell, words in shell.kill(words) }),
             ShellCommand(name: "sleep", summary: "Wait: sleep <milliseconds>", run: { shell, words in shell.sleep(words) }),
+            ShellCommand(name: "panic", summary: "Stop the kernel with a panic, to test it", run: { shell, _ in shell.panicOnPurpose() }),
+            ShellCommand(name: "fault", summary: "Read memory that isn't mapped, to test faults", run: { shell, _ in shell.fault() }),
             ShellCommand(name: "poweroff", summary: "Turn the machine off", run: { shell, _ in shell.powerOff() }),
         ]
     }
@@ -166,6 +168,27 @@ extension Shell {
             return
         }
         Clock.sleep(milliseconds: milliseconds)
+    }
+
+    /// Stops the kernel through `panic`, to see the panic path work on
+    /// a running system.
+    mutating func panicOnPurpose() {
+        panic("Panic requested from the shell.")
+    }
+
+    /// Reads `Platform.memoryLimit`, which neither architecture ever maps,
+    /// so the exception handler reports it: a data abort on aarch64, a
+    /// page fault on x86_64. Nothing comes back.
+    mutating func fault() {
+        terminal.write("Reading ")
+        terminal.write(hex: Platform.memoryLimit)
+        terminal.write(", which isn't mapped.\n")
+        let value = UnsafePointer<UInt64>(bitPattern: Platform.memoryLimit)!.pointee
+        // Reached only if the read somehow succeeded; using the value
+        // keeps the compiler from dropping the read.
+        terminal.write("It read ")
+        terminal.write(hex: UInt(value))
+        terminal.write(", but should have faulted.\n")
     }
 
     mutating func powerOff() {

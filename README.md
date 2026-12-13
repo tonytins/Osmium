@@ -9,7 +9,8 @@ metal for 64-bit ARM (`aarch64`) and x86 (`x86_64`) under QEMU. It replaces
 
 Very early. The kernel boots on both architectures under QEMU, prints a
 banner on the serial port, and starts a shell there, with `help`,
-`version`, `uptime`, `mem`, `threads`, `kill`, `sleep`, and `poweroff`. A CPU exception, including a
+`version`, `uptime`, `mem`, `threads`, `kill`, `sleep`, `poweroff`, and
+`panic` and `fault` to try the failure paths. A CPU exception, including a
 Swift runtime trap such as a failed `precondition`, prints a kernel panic
 with the faulting address. Kernel test suites boot in QEMU and report their
 results, and CI runs them on every push and pull request.
@@ -86,6 +87,9 @@ PASS SerialInput: 3 of 3 tests passed
 PASS Shell: 5 of 5 tests passed
 PASS ShellCommands: 8 of 8 tests passed
 PASS ShellEditing: 3 of 3 tests passed
+PASS ShellFault: panicked as expected (Data abort)
+PASS ShellPanic: panicked as expected (Panic requested from the shell.)
+PASS ShellPowerOff: powered off as expected
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)

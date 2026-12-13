@@ -154,9 +154,9 @@ copied from it.
 **0.3.4xx, the shell**
 
 - [x] A shell on the serial port, in its own thread, with line editing.
-- [ ] `help`, `version`, `mem`, `uptime`, `threads`, `kill`, `sleep`,
+- [x] `help`, `version`, `mem`, `uptime`, `threads`, `kill`, `sleep`,
   `poweroff`, and `panic` and `fault` to set off the failure paths.
-- [ ] Suites that drive it through scripted input.
+- [x] Suites that drive it through scripted input.
 
 Left for later: a fault in a thread still panics, since every thread is
 kernel code sharing one address space, until apps can be contained;
@@ -219,6 +219,7 @@ Worth doing someday, in no order, and not yet given a release.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-13 | minor | The shell's failure paths and powering off land, completing 0.3.4xx, the shell, and with it the last of 0.3's bands. `panic` panics, and `fault` reads `Platform.memoryLimit`, which is never mapped, for a data abort or a page fault. A new protocol line, `SUITE EXPECT POWER OFF`, which `context.expectPowerOff()` writes, lets a suite end by turning the machine off: it passes when QEMU exits with no panic and no `SUITE DONE`. New `ShellPanic`, `ShellFault`, and `ShellPowerOff` suites run each. |
 | 2026-12-13 | minor | The shell's everyday commands land: `uptime`, `mem`, `threads`, `kill`, and `sleep`. `threads` lists each thread's number, state, processor time, and name through a new `Threads.list()`, which copies the table with interrupts off and builds the list after, for the desktop's task list too. `kill` ends a thread by the number `threads` shows, and refuses the boot and idle threads and the shell's own. A new `ShellCommands` suite drives each, and the arguments they refuse. |
 | 2026-12-13 | minor | The shell edits its line. `LineEditor` takes `\r`, `\n`, or `\r\n` as one Enter, removes a whole UTF-8 character on backspace (DEL or BS), clears the line on ctrl-U, drops escape sequences such as the arrow keys' whole, and rings the bell for a character that doesn't fit. A new `LineEditor` suite types into it directly, and a new `ShellEditing` suite drives the shell with keystrokes through `osmium-test`. History and moving the cursor wait for the desktop's terminal. |
 | 2026-12-13 | minor | 0.3.4xx begins, with `GitVersion.txt` at `0.3.400`: the shell's scaffolding, then line editing, then the everyday commands, then the failure paths and powering off. The real kernel now ends its boot by starting a shell on the serial port, in its own thread, with `help`, `version`, and `poweroff`. The shell runs on a `Terminal`, a small protocol a screen and keyboard can implement later, and its commands are a table, as in Haiku's kernel debugger. A new `Shell` suite drives it through `osmium-test`. CI's boot now sends the shell `version` and `poweroff`. COM1 no longer has its FIFO turned on, which cleared a byte typed during boot. |

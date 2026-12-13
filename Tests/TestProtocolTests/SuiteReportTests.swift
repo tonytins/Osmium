@@ -32,6 +32,13 @@ enum Recorded {
           vector 14  error code 0x0000000000000000  CR2 0x0000008000000000\r
 
         """
+
+    static let shellPowerOffX86_64 = """
+        SUITE START ShellPowerOff\r
+        SUITE EXPECT POWER OFF\r
+        Powering off.\r
+
+        """
 }
 
 @Test func `a suite where every test passes passes`() {
@@ -131,6 +138,70 @@ func `an expected panic passes and keeps its details`(output: String, message: S
 
         """
     #expect(!SuiteReport(output: output).passed)
+}
+
+@Test func `an expected power off passes without SUITE DONE`() {
+    let report = SuiteReport(output: Recorded.shellPowerOffX86_64)
+    #expect(report.passed)
+    #expect(report.expectsPowerOff)
+    #expect(report.done == nil)
+    #expect(report.problems.isEmpty)
+}
+
+@Test func `a panic in place of the expected power off fails the suite`() {
+    let output = """
+        SUITE START ShellPowerOff
+        SUITE EXPECT POWER OFF
+        KERNEL PANIC: PSCI SYSTEM_OFF returned without powering off.
+
+        """
+    let report = SuiteReport(output: output)
+    #expect(!report.passed)
+    #expect(report.problems == ["Expected a power off, but the kernel panicked: PSCI SYSTEM_OFF returned without powering off."])
+}
+
+@Test func `finishing in place of the expected power off fails the suite`() {
+    let output = """
+        SUITE START ShellPowerOff
+        SUITE EXPECT POWER OFF
+        TEST PASS poweroff turns the machine off
+        SUITE DONE 1/1
+
+        """
+    let report = SuiteReport(output: output)
+    #expect(!report.passed)
+    #expect(report.problems == ["Expected a power off, but the suite finished."])
+}
+
+@Test func `a machine that stays on when it should power off fails the suite`() {
+    let report = SuiteReport(output: Recorded.shellPowerOffX86_64, timedOut: true)
+    #expect(!report.passed)
+    #expect(report.problems.contains("Expected a power off, but none came."))
+}
+
+@Test func `a failed test before the power off fails the suite`() {
+    let output = """
+        SUITE START ShellPowerOff
+        TEST FAIL the shell starts: no prompt
+        SUITE EXPECT POWER OFF
+
+        """
+    let report = SuiteReport(output: output)
+    #expect(!report.passed)
+    #expect(report.problems.isEmpty)
+}
+
+@Test func `expecting both a panic and a power off fails the suite`() {
+    let output = """
+        SUITE START ShellPowerOff
+        SUITE EXPECT PANIC Page fault
+        SUITE EXPECT POWER OFF
+        KERNEL PANIC: Page fault
+
+        """
+    let report = SuiteReport(output: output)
+    #expect(!report.passed)
+    #expect(report.problems.count == 1)
 }
 
 @Test func `counts that disagree with the test lines fail the suite`() {

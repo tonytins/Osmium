@@ -8,6 +8,7 @@
 ///     TEST PASS <test>
 ///     TEST FAIL <test>: <message>
 ///     SUITE EXPECT PANIC <message prefix>
+///     SUITE EXPECT POWER OFF
 ///     SUITE WAITING FOR INPUT
 ///     SUITE DONE <passed>/<total>
 ///     KERNEL PANIC: <message>
@@ -21,6 +22,9 @@ public struct SuiteReport: Codable, Equatable, Sendable {
     public var tests: [TestResult] = []
     /// The panic message prefix announced with `SUITE EXPECT PANIC`.
     public var expectedPanic: String?
+    /// Whether the suite announced with `SUITE EXPECT POWER OFF` that it
+    /// ends by turning the machine off, so QEMU exits with no `SUITE DONE`.
+    public var expectsPowerOff = false
     /// How many times the suite wrote `SUITE WAITING FOR INPUT`, which
     /// tells the runner to send its input.
     public var inputRequests = 0
@@ -96,6 +100,8 @@ public struct SuiteReport: Codable, Equatable, Sendable {
                 tests.append(Self.failedTest(from: rest))
             } else if let prefix = line.removingPrefix("SUITE EXPECT PANIC ") {
                 expectedPanic = String(prefix)
+            } else if line == "SUITE EXPECT POWER OFF" {
+                expectsPowerOff = true
             } else if line == InputCue.line {
                 inputRequests += 1
             } else if let counts = line.removingPrefix("SUITE DONE ") {
@@ -158,8 +164,12 @@ public struct SuiteReport: Codable, Equatable, Sendable {
             return
         }
 
-        if let expectedPanic {
+        if let expectedPanic, expectsPowerOff {
+            problems.append("The suite expected both a panic starting with \"\(expectedPanic)\" and a power off, but only one can end it.")
+        } else if let expectedPanic {
             checkExpectedPanic(expectedPanic)
+        } else if expectsPowerOff {
+            checkExpectedPowerOff(timedOut: timedOut)
         } else {
             checkCompletedRun()
         }
@@ -176,6 +186,20 @@ public struct SuiteReport: Codable, Equatable, Sendable {
         }
         if !panic.message.hasPrefix(expected) {
             problems.append("Expected a panic starting with \"\(expected)\", but got \"\(panic.message)\".")
+        }
+    }
+
+    /// QEMU exiting on its own, with no panic and no `SUITE DONE`, is the
+    /// power off. The output can't tell it from another way out of QEMU,
+    /// such as a triple fault with `-no-reboot`, so a pass shows only that
+    /// the suite got as far as announcing it, and QEMU then stopped.
+    private mutating func checkExpectedPowerOff(timedOut: Bool) {
+        if let panic {
+            problems.append("Expected a power off, but the kernel panicked: \(panic.message)")
+        } else if done != nil {
+            problems.append("Expected a power off, but the suite finished.")
+        } else if timedOut {
+            problems.append("Expected a power off, but none came.")
         }
     }
 

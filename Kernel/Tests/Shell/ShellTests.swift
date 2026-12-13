@@ -27,6 +27,8 @@ enum Suite {
             context.expect(output.outputContains("osmium> help\n"), "the prompt, and the line echoed")
             context.expect(output.outputContains("\n  help      List the commands\n"), "help")
             context.expect(output.outputContains("\n  version   Show Osmium's version and the machine\n"), "version")
+            context.expect(output.outputContains("\n  panic     Stop the kernel with a panic, to test it\n"), "panic")
+            context.expect(output.outputContains("\n  fault     Read memory that isn't mapped, to test faults\n"), "fault")
             context.expect(output.outputContains("\n  poweroff  Turn the machine off\n"), "poweroff")
             shell.terminal.clear()
         }

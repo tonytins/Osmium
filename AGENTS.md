@@ -64,7 +64,8 @@ run`, so it powers off rather than waiting at the prompt.
   `Sources/TestProtocol/SuiteReport.swift`, and `osmium-test` decides the
   verdict from that output, not from QEMU's exit status. A suite that should
   panic announces it with `context.expectPanic(_:)` first, so the panic and
-  exception paths are tested like everything else.
+  exception paths are tested like everything else, and one that turns the
+  machine off announces it with `context.expectPowerOff()`.
 - CI (`.github/workflows/kernel.yml`) runs the same commands on Ubuntu 24.04
   with the `swift:6.4.3-noble` image and QEMU from apt.
 

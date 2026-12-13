@@ -95,7 +95,8 @@ make run ARCH=x86_64
 QEMU runs with no display, and the kernel's serial port is your terminal.
 The kernel prints a banner and starts a shell: type `help` for its
 commands, and `poweroff` to turn the machine off, which ends QEMU with
-status 0. Ctrl-C quits QEMU at once. The QEMU command and machine come
+status 0. `panic` and `fault` stop the kernel, to show the panic path
+working; it then halts, so quit QEMU with Ctrl-C. Ctrl-C quits QEMU at once. The QEMU command and machine come
 from the architecture's `arch.mk`.
 
 To run commands without typing them, send them on standard input, one to
@@ -126,6 +127,8 @@ osmium> help
   threads   List the threads
   kill      End a thread: kill <number>
   sleep     Wait: sleep <milliseconds>
+  panic     Stop the kernel with a panic, to test it
+  fault     Read memory that isn't mapped, to test faults
   poweroff  Turn the machine off
 osmium> threads
      #  State               Time  Name

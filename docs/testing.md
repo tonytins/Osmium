@@ -51,6 +51,9 @@ PASS SerialInput: 3 of 3 tests passed
 PASS Shell: 5 of 5 tests passed
 PASS ShellCommands: 8 of 8 tests passed
 PASS ShellEditing: 3 of 3 tests passed
+PASS ShellFault: panicked as expected (Data abort)
+PASS ShellPanic: panicked as expected (Panic requested from the shell.)
+PASS ShellPowerOff: powered off as expected
 PASS StackOverflow: panicked as expected (Stack overflow.)
 PASS StartInfo: 13 of 13 tests passed
 PASS StoppedTimer: panicked as expected (The timer isn't ticking.)
@@ -125,6 +128,7 @@ The harness, in `Kernel/Testing/Testing.swift`:
 | `context.expect(_ condition:, _ message:)` | Fails the test with `message` if `condition` is false |
 | `context.expect(_ capture:, equals:, _ message:)` | Fails the test if a `TextCapture` doesn't hold exactly the text given, and reports what it held |
 | `context.expectPanic(_ message:)` | Says the test will end the suite in a panic whose message starts with `message` |
+| `context.expectPowerOff()` | Says the test will end the suite by turning the machine off, with no `SUITE DONE` |
 | `context.askForInput()` | Tells the runner the suite is ready for its `input` file, which then arrives on the serial port |
 | `TextCapture` | Collects up to 32 bytes of output, such as a formatter's, to compare |
 | `RecordingTerminal` | A `Terminal` for the shell that reads the serial port and keeps what's written, for `outputIs(_:)` and `outputContains(_:)` to check |
@@ -218,6 +222,10 @@ A test reports only its first failure. Keep in mind:
   before the code that should panic, and make sure the compiler can't
   remove that code. `Traps` and `Faults` are examples. The suite then
   passes only if that panic happens.
+- **Powering off ends a suite too.** A suite that turns the machine off
+  calls `context.expectPowerOff` just before, as `ShellPowerOff` does.
+  It then passes only if QEMU exits by itself, with no panic and no
+  `SUITE DONE`. A suite expects a panic or a power off, not both.
 - **Name the architecture when it matters**, with `#if arch(arm64)`, as
   `Faults` does for the fault each architecture reports.
 
@@ -231,6 +239,7 @@ A test kernel writes these lines, each ending in `\r\n`:
 | `TEST PASS <test>` | A test passed |
 | `TEST FAIL <test>: <message>` | A test failed |
 | `SUITE EXPECT PANIC <prefix>` | The suite will end in a panic starting with `<prefix>` |
+| `SUITE EXPECT POWER OFF` | The suite will end by turning the machine off |
 | `SUITE WAITING FOR INPUT` | The suite is ready for its input, which the runner sends once |
 | `SUITE DONE <passed>/<total>` | Every test ran |
 | `KERNEL PANIC: <message>` | The kernel panicked; detail lines indented by two spaces follow |
@@ -241,9 +250,17 @@ A test kernel writes these lines, each ending in `\r\n`:
 - QEMU stopped before the timeout;
 - it asked for input once if it has an `input` file, and never if not;
 - no test failed;
-- and either it expected a panic and got one with the right message, or it
-  expected none, ran at least one test, reached `SUITE DONE`, and the counts
-  there match the `TEST` lines.
+- and one of these:
+  - it expected a panic and got one with the right message;
+  - it expected a power off, and QEMU exited with no panic and no
+    `SUITE DONE`;
+  - it expected neither, ran at least one test, reached `SUITE DONE`,
+    and the counts there match the `TEST` lines.
+
+The output can't tell a power off from another way QEMU exits by
+itself, such as a triple fault with `-no-reboot`, so a power-off suite
+passing shows the kernel got as far as asking, and that QEMU then
+stopped.
 
 The rules are in `Sources/TestProtocol/SuiteReport.swift`.
 

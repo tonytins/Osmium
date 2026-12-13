@@ -24,6 +24,11 @@ extension Terminal {
         }
     }
 
+    /// Writes `value` as `0x` and 16 hex digits, as the console does.
+    mutating func write(hex value: UInt) {
+        formatHex(value) { write($0) }
+    }
+
     mutating func write(decimal value: UInt) {
         formatDecimal(value) { write($0) }
     }

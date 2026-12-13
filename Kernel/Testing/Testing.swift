@@ -7,6 +7,7 @@
 ///     TEST PASS <test>
 ///     TEST FAIL <test>: <message>
 ///     SUITE EXPECT PANIC <message prefix>
+///     SUITE EXPECT POWER OFF
 ///     SUITE WAITING FOR INPUT
 ///     SUITE DONE <passed>/<total>
 ///
@@ -108,6 +109,14 @@ struct TestContext {
         Console.write("SUITE EXPECT PANIC ")
         Console.write(message)
         Console.write("\n")
+    }
+
+    /// Tells the runner that this test ends the suite by turning the
+    /// machine off, so QEMU exits with no `SUITE DONE`. Call it just
+    /// before the code that powers off. The suite then passes only if
+    /// QEMU exits with no panic and no `SUITE DONE`.
+    func expectPowerOff() {
+        Console.write("SUITE EXPECT POWER OFF\n")
     }
 
     /// Tells the runner the suite is ready for its input, the `input` file
