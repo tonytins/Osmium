@@ -129,21 +129,26 @@ features.
 - **Test the failure paths.** A new kind of panic or fault gets a suite that
   triggers it and expects it.
 
-## Voice
+### Voice
 
-The words the kernel writes, in panics, at boot, and in the shell, trust
-the reader and what's in front of them. Say what happened, in as few words
-as it takes, and stop.
+Trust the reader. Lead with the outcome or decision, explain only what matters, and stop. Use clear, direct language
+and avoid padding.
 
-- Don't give reasons. "The timer isn't ticking.", not "Threads need the
-  timer, and it isn't ticking."
-- Put the facts on a panic's detail lines, such as the address, the value
-  read, or the thread, and keep them out of its message.
-- Don't give a remedy, unless the answer isn't on the screen and nobody
-  could guess it; then keep it short. "The kernel started at EL2. Boot
-  QEMU without virtualization=on."
-- Don't have the kernel talk about itself. "This CPU has no local APIC.",
-  not "Osmium needs a local APIC."
+- State what happened. Don't add a reason when the fact already says it.
+- Give a remedy only when it is not obvious and the reader needs it.
+- Explain uncertainty and trade-offs when they affect a decision.
+- Keep questions for decisions the reader must make.
+- Don't make software or an agent talk about itself.
+
+### Credits
+
+Document software in its own terms. Describe what it does and why it exists without repeatedly naming larger works
+that inspired it.
+
+- If another work is a meaningful inspiration, give it credit once in a dedicated `Credits` section or changelog.
+- Do not repeat that credit throughout documentation or code unless it remains necessary for context.
+- Credit directly derived code at the relevant place, such as beside the implementation in a comment.
+- Credit a comparison or adaptation separately when it is useful for understanding an edge case or a direct relationship to the larger work.
 
 ## Keeping Docs Current
 
