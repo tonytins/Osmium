@@ -94,20 +94,13 @@ run`, so it powers off rather than waiting at the prompt.
 
 ### Design Process
 
-- **Iterate.** A first design or name is a draft. Rebuild clumsy parts as
-  understanding improves.
-- **Ask when a decision is open**, and explain the reasoning behind what you
-  suggest.
-- **Keep it simple, which isn't always the most literal.** The simplest
-  approach is the one that's easiest to understand, change, and get
-  right, matched to what the hardware and the operating system actually
-  do. That isn't always the least code or the most direct first version:
-  a small interface that keeps a policy apart from the mechanism under
-  it, a table in place of a chain of branches, or a shape a mature system
-  such as Haiku has already proven can be simpler to live with. Don't add
-  machinery for a feature the roadmap doesn't have yet.
-- **Say what you're unsure of**: assumptions, unverified behavior, and what
-  needs testing, such as real hardware.
+- **Iterate.** A first design or name is a draft. Rebuild clumsy parts as understanding improves.
+- **Ask when a decision is open**, and explain the reasoning behind what you suggest. A request that starts a discussion ("discuss", "brainstorm", a question) gets an answer, not code.
+- **Do one thing.** Give each program, function, type, command, or interface one clear purpose. Split separate jobs instead of growing an old one with unrelated options.
+- **Make the pieces work together.** Prefer clear boundaries, simple inputs and outputs, and composition over monolithic machinery. Keep output free of extras and don't require interaction when composition can work.
+- **Start small and try it.** Build a prototype early, keep it portable and understandable, and rebuild the clumsy parts. Prefer reuse and plain formats over local efficiency or custom interfaces that trap the work.
+- **Keep it simple.** When approaches meet the same need, prefer the one with fewer parts, assumptions, and special cases. Don't mistake less code or a direct first version for simplicity: choose the shape that is easiest to understand, change, and get right, such as an interface that keeps policy apart from mechanism or a table in place of a branch chain. Keep complexity when a real requirement needs it; don't add machinery for a feature the project doesn't need yet.
+- **Say what you're unsure of**: assumptions, unverified behavior, and what needs testing.
 
 ### Never Crash (Outranks Feature Work)
 
@@ -131,8 +124,7 @@ features.
 
 ### Voice
 
-Trust the reader. Lead with the outcome or decision, explain only what matters, and stop. Use clear, direct language
-and avoid padding.
+Trust the reader. Lead with the outcome or decision, explain only what matters, and stop. Use clear, direct language and avoid padding.
 
 - State what happened. Don't add a reason when the fact already says it.
 - Give a remedy only when it is not obvious and the reader needs it.
@@ -142,8 +134,7 @@ and avoid padding.
 
 ### Credits
 
-Document software in its own terms. Describe what it does and why it exists without repeatedly naming larger works
-that inspired it.
+Document software in its own terms. Describe what it does and why it exists without repeatedly naming larger works that inspired it.
 
 - If another work is a meaningful inspiration, give it credit once in a dedicated `Credits` section or changelog.
 - Do not repeat that credit throughout documentation or code unless it remains necessary for context.
